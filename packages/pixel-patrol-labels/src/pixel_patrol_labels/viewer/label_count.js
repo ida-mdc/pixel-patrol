@@ -2,25 +2,33 @@
  * Label count distribution plugin.
  *
  * Displays the number of distinct label IDs per record.
- * All label IDs are included, including zero.
+  * Selected label IDs can optionally be excluded.
  * Supports PixelPatrol's global grouping and color scheme.
  */
+
+import {queryLabelIds, buildLabelIdSelector, filteredLabelCountExpr,} from './shared.js';
 
 /**
  * Query label count frequencies per group directly in SQL.
  */
-async function queryLabelCounts(ctx) {
+async function queryLabelCounts(ctx, excludedIds = []) {
   const { andWhere, groupExpr } = ctx.sql;
+
+  const countExpr = filteredLabelCountExpr(excludedIds);
+
+  const condition = excludedIds.length
+    ? '"label_count" IS NOT NULL AND "label_ids" IS NOT NULL'
+    : '"label_count" IS NOT NULL';
 
   return ctx.queryRows(`
     SELECT
       ${groupExpr()},
-      "label_count" AS label_count,
+      ${countExpr} AS label_count,
       COUNT(*) AS frequency
     FROM pp_data
-    ${andWhere(ctx.where, '"label_count" IS NOT NULL')}
-    GROUP BY __group__, "label_count"
-    ORDER BY "label_count", __group__
+    ${andWhere(ctx.where, condition)}
+    GROUP BY 1, 2
+    ORDER BY 2, 1
   `);
 }
 
@@ -187,6 +195,41 @@ function buildLayout(ctx, stats, mini = false) {
   };
 }
 
+
+/**
+ * Render the label count distribution or invariant table.
+ */
+function renderDistribution(container, ctx, rows) {
+  // No data available.
+  if (!rows.length) {
+    container.innerHTML =
+      '<div class="no-data">No label data available.</div>';
+
+    return;
+  }
+
+  const stats = getStats(rows);
+
+  // No variance: reuse PixelPatrol's invariant table.
+  if (stats.min === stats.max) {
+    ctx.plot.invariantTable(container, {
+      title: 'Label count with no variance',
+      headers: invariantHeaders(ctx),
+      rows: invariantRows(ctx, rows, stats),
+    });
+
+    return;
+  }
+
+  // Reuse PixelPatrol's standard plot rendering.
+  return ctx.plot.append(
+    container,
+    buildTraces(ctx, rows),
+    buildLayout(ctx, stats)
+  );
+}
+
+
 export default {
   id: 'label-count',
   label: 'Label Count Distribution',
@@ -194,11 +237,18 @@ export default {
   group: 'Labels',
   scope: 'image',
 
-  required_inputs: ['label_count'],
+  required_inputs: ['label_count', 'label_ids'],
 
   info: [
     'Shows the distribution of distinct label counts across records.',
-    'All label IDs are included, including zero.',
+    '',
+    '**Exclude label IDs**',
+    '',
+    'Selected label IDs can be excluded from the label count.',
+    'By default, all label IDs are included.',
+    '',
+    'Only IDs present in a record affect its label count.',
+    'Records with no remaining label IDs have a label count of zero.',
     '',
     'Distributions are displayed separately for active groups.',
     '',
@@ -207,7 +257,10 @@ export default {
   ].join('\n'),
 
   requires(schema) {
-    return schema.allCols.includes('label_count');
+    return (
+      schema.allCols.includes('label_count') &&
+      schema.allCols.includes('label_ids')
+    );
   },
 
   async overviewMessage(ctx) {
@@ -265,35 +318,40 @@ export default {
     return true;
   },
 
-  async render(container, ctx) {
-    const rows = await queryLabelCounts(ctx);
+async render(container, ctx) {
+  // Query available label IDs.
+  const labelIds = await queryLabelIds(ctx);
 
-    // No data available.
-    if (!rows.length) {
-      container.innerHTML =
-        '<div class="no-data">No label data available.</div>';
+  // Separate containers for controls and visualization.
+  const controlsRoot = document.createElement('div');
+  const plotRoot = document.createElement('div');
 
-      return;
+  container.append(controlsRoot, plotRoot);
+
+  /**
+   * Query and render the distribution for the selected IDs.
+   */
+  async function draw(excludedIds = []) {
+    const rows = await queryLabelCounts(ctx, excludedIds);
+
+    // Clean up previous Plotly plots.
+    for (const plot of plotRoot.querySelectorAll('.js-plotly-plot')) {
+      Plotly.purge(plot);
     }
 
-    const stats = getStats(rows);
+    plotRoot.replaceChildren();
 
-    // No variance: reuse PixelPatrol's invariant table.
-    if (stats.min === stats.max) {
-      ctx.plot.invariantTable(container, {
-        title: 'Label count with no variance',
-        headers: invariantHeaders(ctx),
-        rows: invariantRows(ctx, rows, stats),
-      });
+    await renderDistribution(plotRoot, ctx, rows);
+  }
 
-      return;
-    }
+  // Build the shared label ID selector.
+  buildLabelIdSelector(
+    controlsRoot,
+    labelIds,
+    draw
+  );
 
-    // Reuse PixelPatrol's standard plot rendering.
-    ctx.plot.append(
-      container,
-      buildTraces(ctx, rows),
-      buildLayout(ctx, stats)
-    );
-  },
+  // Initial rendering with all label IDs included.
+  await draw();
+},
 };

@@ -1,3 +1,9 @@
+import {
+  queryLabelIds,
+  buildLabelIdSelector,
+  filteredLabelAreasExpr,
+} from './shared.js';
+
 const METRICS = [
   {
     col: 'label_min_size',
@@ -17,7 +23,7 @@ const METRICS = [
   },
   {
     col: 'label_size_std',
-    label: 'Label Size Standard Deviation',
+    label: 'Label Size Std. Dev.',
   },
 ];
 
@@ -32,12 +38,61 @@ function availableMetrics(schema) {
   );
 }
 
+// ---------------------------------------------------------------------------
+// SQL data source
+// ---------------------------------------------------------------------------
+
+function buildSource(ctx, metrics, excludedIds = []) {
+  // Reuse precomputed metrics when no IDs are excluded.
+  if (!excludedIds.length) {
+    return {
+      table: 'pp_data',
+      where: ctx.where,
+    };
+  }
+
+  const areasExpr = filteredLabelAreasExpr(excludedIds);
+
+  const metricExpressions = {
+    label_min_size: 'list_min(__filtered_areas__)',
+    label_max_size: 'list_max(__filtered_areas__)',
+    label_mean_size: 'list_avg(__filtered_areas__)',
+    label_median_size: 'list_median(__filtered_areas__)',
+    label_size_std: 'list_stddev_pop(__filtered_areas__)',
+  };
+
+  const replacements = metrics.map(({ col }) => `
+    CASE
+      WHEN len(__filtered_areas__) > 0
+      THEN ${metricExpressions[col]}
+      ELSE NULL
+    END AS "${col}"
+  `).join(',\n');
+
+  const table = `(
+    SELECT
+      * EXCLUDE (__filtered_areas__)
+      REPLACE (${replacements})
+    FROM (
+      SELECT
+        *,
+        ${areasExpr} AS __filtered_areas__
+      FROM pp_data
+      ${ctx.where}
+    ) AS filtered_masks
+  ) AS label_statistics`;
+
+  return {
+    table,
+    where: '',
+  };
+}
 
 // ---------------------------------------------------------------------------
 // Summary statistics
 // ---------------------------------------------------------------------------
 
-async function queryStats(ctx, metrics) {
+async function queryStats(ctx, metrics, source) {
   const {
     q,
     groupExpr,
@@ -72,8 +127,8 @@ async function queryStats(ctx, metrics) {
       GROUPING(${gc}) AS __is_total__,
       COUNT(*) AS __row_count__,
       ${statCols}
-    FROM pp_data
-    ${ctx.where}
+    FROM ${source.table}
+    ${source.where}
     GROUP BY ROLLUP(${gc})
   `);
 }
@@ -125,7 +180,7 @@ function formatSize(value) {
 // Full widget
 // ---------------------------------------------------------------------------
 
-async function renderStatistics(container, ctx) {
+async function renderStatistics(container, ctx, excludedIds = []) {
   const metrics = availableMetrics(ctx.schema);
 
   if (!metrics.length) {
@@ -142,9 +197,11 @@ async function renderStatistics(container, ctx) {
     engine,
   } = ctx.plot;
 
-  // Calculate all metric summaries in one SQL query.
+  // Build the data source for the current ID selection.
+  const source = buildSource(ctx, metrics, excludedIds);
 
-  const rows = await queryStats(ctx, metrics);
+  // Calculate all metric summaries in one SQL query.
+  const rows = await queryStats(ctx, metrics, source);
 
   const totalRow = rows.find(
     row => Number(row.__is_total__) === 1
@@ -259,22 +316,19 @@ async function renderStatistics(container, ctx) {
       wrap.appendChild(cell);
 
       const title =
-        `Distribution of ${label}<br>` +
+        `${label}<br>` +
         `<sup>one point per record; ` +
         `n=${total.toLocaleString()}</sup>`;
 
       await engine.renderDistribution(cell, ctx, {
         numCol: col,
 
-        source: {
-          table: 'pp_data',
-          where: ctx.where,
-        },
+        source,
 
         catSql: ctx.sql.groupCol(),
         catLabel: groupingLabel(''),
 
-        yLabel: `${label} (pixels / voxels)`,
+        yLabel: 'Size (pixels / voxels)',
 
         title,
 
@@ -324,7 +378,9 @@ async function renderStatistics(container, ctx) {
     const message = document.createElement('div');
 
     message.className = 'no-data';
-    message.textContent = 'No label statistics available.';
+    message.textContent = excludedIds.length
+      ? 'No label statistics available for the selected IDs.'
+      : 'No label statistics available.';
 
     container.appendChild(message);
   }
@@ -348,15 +404,26 @@ export default {
 
   multiPlot: true,
 
-  required_inputs: METRICS.map(
-    metric => metric.col
-  ),
+  required_inputs: [
+    ...METRICS.map(metric => metric.col),
+    'label_ids',
+    'label_areas',
+  ],
 
   info: [
     'Shows per-mask label size statistics across the dataset.',
     '',
     'Each data point represents one label mask record.',
-    'All label IDs are included, including zero.',
+    '',
+    '**Exclude label IDs**',
+    '',
+    'Selected label IDs can be excluded from all label size statistics.',
+    'By default, all label IDs are included.',
+    'No assumptions are made about which label ID represents the background.',
+    '',
+    'All metrics are recalculated using only the remaining labels.',
+    'Records with no remaining labels are excluded from the distributions.',
+    '',
     'Sizes are measured in pixels or voxels.',
     '',
     '**Metrics**',
@@ -385,7 +452,11 @@ export default {
   ].join('\n'),
 
   requires(schema) {
-    return availableMetrics(schema).length > 0;
+    return (
+      availableMetrics(schema).length > 0 &&
+      schema.allCols.includes('label_ids') &&
+      schema.allCols.includes('label_areas')
+    );
   },
 
 
@@ -455,7 +526,76 @@ export default {
 
   async render(container, ctx) {
     try {
-      await renderStatistics(container, ctx);
+      // Query available label IDs.
+      const labelIds = await queryLabelIds(ctx);
+
+      // Separate containers for controls and visualization.
+      const controlsRoot = document.createElement('div');
+      const plotRoot = document.createElement('div');
+
+      container.append(controlsRoot, plotRoot);
+
+      /**
+       * Render statistics for the selected label IDs.
+       */
+      async function draw(excludedIds = []) {
+        // Render into a separate container first.
+        const nextRoot = document.createElement('div');
+
+        plotRoot.appendChild(nextRoot);
+
+        try {
+          await renderStatistics(
+            nextRoot,
+            ctx,
+            excludedIds
+          );
+
+        } catch (error) {
+          // Remove incomplete plots if rendering fails.
+          for (const plot of nextRoot.querySelectorAll(
+            '.js-plotly-plot'
+          )) {
+            Plotly.purge(plot);
+          }
+
+          nextRoot.remove();
+
+          throw error;
+        }
+
+        // Remove previous plots after successful rendering.
+        for (const child of [...plotRoot.children]) {
+          if (child === nextRoot) {
+            continue;
+          }
+
+          for (const plot of child.querySelectorAll(
+            '.js-plotly-plot'
+          )) {
+            Plotly.purge(plot);
+          }
+
+          child.remove();
+        }
+      }
+
+      // Build the shared label ID selector.
+      const selector = buildLabelIdSelector(
+        controlsRoot,
+        labelIds,
+        draw
+      );
+
+      // Initial rendering with all label IDs included.
+      selector.setDisabled(true);
+
+      try {
+        await draw();
+      } finally {
+        selector.setDisabled(false);
+      }
+
     } catch (error) {
       console.error(
         'Label size statistics:',

@@ -1,10 +1,16 @@
 const NUM_COL = 'label_size';
+import {
+  queryLabelIds,
+  buildLabelIdSelector,
+  filteredLabelIdsExpr,
+  filteredLabelAreasExpr,
+} from './shared.js';
 
 // ---------------------------------------------------------------------------
 // SQL data source
 // ---------------------------------------------------------------------------
 
-function buildSource(ctx, relative = false, includeZero = true) {
+function buildSource(ctx, relative = false, excludedIds = []) {
   const { andWhere, groupExpr } = ctx.sql;
 
   const sizeExpr = relative
@@ -21,8 +27,8 @@ function buildSource(ctx, relative = false, includeZero = true) {
       SELECT
         file_row_number,
         ${groupExpr()},
-        UNNEST("label_ids") AS label_id,
-        UNNEST("label_areas") AS label_area,
+        UNNEST(${filteredLabelIdsExpr(excludedIds)}) AS label_id,
+        UNNEST(${filteredLabelAreasExpr(excludedIds)}) AS label_area,
         list_sum("label_areas") AS mask_size
       FROM pp_data
       ${andWhere(
@@ -32,7 +38,6 @@ function buildSource(ctx, relative = false, includeZero = true) {
     ) AS expanded_labels
     WHERE label_id IS NOT NULL
       AND label_area IS NOT NULL
-      ${includeZero ? '' : 'AND label_id <> 0'}
   ) AS label_data`;
 
   return {
@@ -297,33 +302,13 @@ function buildControls(container) {
     relativeLabel
   );
 
-  // Include label ID 0
-
-  const zeroWrap = document.createElement('label');
-
-  zeroWrap.className = 'form-check mb-0';
-  zeroWrap.style.cursor = 'pointer';
-
-  const zeroToggle = document.createElement('input');
-
-  zeroToggle.className = 'form-check-input';
-  zeroToggle.type = 'checkbox';
-  zeroToggle.checked = true;
-
-  const zeroLabel = document.createElement('span');
-
-  zeroLabel.className = 'form-check-label';
-  zeroLabel.textContent = 'Include label ID 0';
-
-  zeroWrap.append(zeroToggle, zeroLabel);
-
-  controls.append(sizeWrap, zeroWrap);
+  controls.appendChild(sizeWrap);
 
   container.appendChild(controls);
 
   return {
+    controls,
     relativeToggle,
-    zeroToggle,
   };
 }
 
@@ -361,11 +346,12 @@ export default {
     '- **Absolute size** – Number of pixels or voxels per label.',
     '- **Relative size** – Percentage of the total mask area or volume.',
     '',
-    '**Include label ID 0**',
+    '**Exclude label IDs**',
     '',
-    'Includes or excludes label ID 0 from the visualization.',
-    'Label ID 0 is not necessarily the background.',
-    'Excluding ID 0 does not change the total mask size used for relative size calculations.',
+    'Selected label IDs can be excluded from the visualization.',
+    'By default, all label IDs are included.',
+    'No assumptions are made about which label ID represents the background.',
+    'Excluding label IDs does not change the total mask size used for relative size calculations.',
     '',
     '**Grouping**',
     '',
@@ -391,7 +377,7 @@ export default {
   // -------------------------------------------------------------------------
 
   async overviewMessage(ctx) {
-    const source = buildSource(ctx, false, true);
+    const source = buildSource(ctx, false);
 
     const [row] = await ctx.queryRows(`
       SELECT
@@ -421,7 +407,7 @@ export default {
   // -------------------------------------------------------------------------
 
   async overviewPlot(container, ctx) {
-  const source = buildSource(ctx, false, true);
+  const source = buildSource(ctx, false);
 
   const stats = await queryStats(ctx, source);
   const summary = getSummary(stats);
@@ -473,42 +459,50 @@ export default {
   // -------------------------------------------------------------------------
 
   async render(container, ctx) {
+    // Query available label IDs.
+    const labelIds = await queryLabelIds(ctx);
+
     const {
+      controls,
       relativeToggle,
-      zeroToggle,
     } = buildControls(container);
 
     const plotRoot = document.createElement('div');
 
     container.appendChild(plotRoot);
 
+    // Currently excluded label IDs.
+    let excludedIds = [];
+
+    // Cache statistics for the current ID selection.
     const statsCache = new Map();
 
+    /**
+     * Query and render the current distribution.
+     */
     async function draw() {
       const relative = relativeToggle.checked;
-      const includeZero = zeroToggle.checked;
-
-      const cacheKey = `${relative}:${includeZero}`;
 
       relativeToggle.disabled = true;
-      zeroToggle.disabled = true;
+      selector.setDisabled(true);
 
       try {
         const source = buildSource(
           ctx,
           relative,
-          includeZero
+          excludedIds
         );
 
-        if (!statsCache.has(cacheKey)) {
+        if (!statsCache.has(relative)) {
           statsCache.set(
-            cacheKey,
+            relative,
             await queryStats(ctx, source)
           );
         }
 
-        const stats = statsCache.get(cacheKey);
+        const stats = statsCache.get(relative);
 
+        // Remove previous Plotly plots.
         for (const plot of plotRoot.querySelectorAll(
           '.js-plotly-plot'
         )) {
@@ -516,6 +510,15 @@ export default {
         }
 
         plotRoot.replaceChildren();
+
+        // No remaining labels.
+        if (!stats.length) {
+          plotRoot.textContent = excludedIds.length
+            ? 'No labels remain after excluding the selected IDs.'
+            : 'No label data available.';
+
+          return;
+        }
 
         await renderDistribution(
           plotRoot,
@@ -525,6 +528,53 @@ export default {
           relative
         );
 
+      } finally {
+        relativeToggle.disabled = false;
+        selector.setDisabled(false);
+      }
+    }
+
+    /**
+     * Apply a new label ID selection.
+     */
+    const selector = buildLabelIdSelector(
+      controls,
+      labelIds,
+      async selectedIds => {
+        const previousIds = excludedIds;
+
+        excludedIds = selectedIds;
+
+        // Invalidate cached statistics.
+        statsCache.clear();
+
+        try {
+          await draw();
+
+        } catch (error) {
+          // Restore the previous selection on failure.
+          excludedIds = previousIds;
+          statsCache.clear();
+
+          try {
+            await draw();
+          } catch {
+            plotRoot.textContent =
+              'Could not calculate label size distribution per ID.';
+          }
+
+          throw error;
+        }
+      }
+    );
+
+    /**
+     * Handle changes to the display mode.
+     */
+    async function redraw() {
+      try {
+        await draw();
+
       } catch (error) {
         console.error(
           'Label size distribution per ID:',
@@ -533,16 +583,12 @@ export default {
 
         plotRoot.textContent =
           'Could not calculate label size distribution per ID.';
-
-      } finally {
-        relativeToggle.disabled = false;
-        zeroToggle.disabled = false;
       }
     }
 
-    relativeToggle.addEventListener('change', draw);
-    zeroToggle.addEventListener('change', draw);
+    relativeToggle.addEventListener('change', redraw);
 
-    await draw();
+    // Initial rendering with all label IDs included.
+    await redraw();
   },
 };
