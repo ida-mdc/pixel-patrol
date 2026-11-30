@@ -55,50 +55,33 @@ function getStats(rows) {
 }
 
 /**
- * Build one bar trace per group using PixelPatrol's
- * existing group labels and colors.
+ * Build grouped bar traces using PixelPatrol's plot utilities.
  */
 function buildTraces(ctx, rows) {
-  const grouped = new Map();
+  const counts = [...new Set(
+    rows.map(row => Number(row.label_count))
+  )].sort((a, b) => a - b);
 
-  for (const row of rows) {
-    const group = String(row.__group__);
+  const frequencies = new Map(
+    rows.map(row => [
+      `${row.__group__}:${row.label_count}`,
+      Number(row.frequency),
+    ])
+  );
 
-    if (!grouped.has(group)) {
-      grouped.set(group, {
-        x: [],
-        y: [],
-      });
-    }
-
-    const data = grouped.get(group);
-
-    data.x.push(Number(row.label_count));
-    data.y.push(Number(row.frequency));
-  }
-
-  return ctx.groups
-    .filter(g => grouped.has(String(g)))
-    .map(g => {
-      const data = grouped.get(String(g));
-
-      return {
-        type: 'bar',
-        name: ctx.groupLabel(g),
-
-        x: data.x,
-        y: data.y,
-
-        marker: {
-          color: ctx.color.group(g),
-        },
-
-        hovertemplate:
-          'Distinct labels: %{x:d}<br>' +
-          'Number of records: %{y:d}' +
-          '<extra>%{fullData.name}</extra>',
-      };
-    });
+  return ctx.plot.groupedBarTraces(
+    counts,
+    (count, group) =>
+      frequencies.get(`${group}:${count}`) ?? 0
+  ).filter(trace =>
+    trace.y.some(value => value > 0)
+  ).map(trace => ({
+    ...trace,
+    hovertemplate:
+      'Distinct labels: %{x:d}<br>' +
+      'Number of records: %{y:d}' +
+      '<extra>%{fullData.name}</extra>',
+  }));
 }
 
 /**
@@ -318,40 +301,50 @@ export default {
     return true;
   },
 
-async render(container, ctx) {
-  // Query available label IDs.
-  const labelIds = await queryLabelIds(ctx);
+  async render(container, ctx) {
+    // Query available label IDs.
+    const labelIds = await queryLabelIds(ctx);
 
-  // Separate containers for controls and visualization.
-  const controlsRoot = document.createElement('div');
-  const plotRoot = document.createElement('div');
+    // Separate containers for controls and visualization.
+    const controlsRoot = document.createElement('div');
+    const plotRoot = document.createElement('div');
 
-  container.append(controlsRoot, plotRoot);
+    container.append(controlsRoot, plotRoot);
 
-  /**
-   * Query and render the distribution for the selected IDs.
-   */
-  async function draw(excludedIds = []) {
-    const rows = await queryLabelCounts(ctx, excludedIds);
+    /**
+     * Query and render the distribution for the selected IDs.
+     */
+    async function draw(excludedIds = []) {
 
-    // Clean up previous Plotly plots.
-    for (const plot of plotRoot.querySelectorAll('.js-plotly-plot')) {
-      Plotly.purge(plot);
+      const rows = await queryLabelCounts(ctx, excludedIds);
+
+      // Clean up previous Plotly plots.
+      for (const plot of plotRoot.querySelectorAll('.js-plotly-plot')) {
+        Plotly.purge(plot);
+      }
+
+      plotRoot.replaceChildren();
+
+      await renderDistribution(plotRoot, ctx, rows);
     }
 
-    plotRoot.replaceChildren();
+    // Build the shared label ID selector.
+    const selector = buildLabelIdSelector(
+      controlsRoot,
+      labelIds,
+      draw
+    );
 
-    await renderDistribution(plotRoot, ctx, rows);
-  }
+    // Initial rendering with all label IDs included.
+    selector.setDisabled(true);
 
-  // Build the shared label ID selector.
-  buildLabelIdSelector(
-    controlsRoot,
-    labelIds,
-    draw
-  );
+    try {
+      await draw();
+    } finally {
+      selector.setDisabled(false);
+    }
 
-  // Initial rendering with all label IDs included.
-  await draw();
-},
+    // Initial rendering with all label IDs included.
+    await draw();
+  },
 };

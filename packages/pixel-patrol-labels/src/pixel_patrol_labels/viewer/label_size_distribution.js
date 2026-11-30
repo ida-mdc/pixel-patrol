@@ -6,7 +6,14 @@
  */
 
 const MAX_BINS = 100;
-import {queryLabelIds, buildLabelIdSelector, filteredLabelAreasExpr,} from './shared.js';
+
+import {
+  queryLabelIds,
+  buildLabelIdSelector,
+  filteredLabelAreasExpr,
+  buildControlsContainer,
+  buildToggle,
+} from './shared.js';
 
 /**
  * Calculate global statistics without unnesting the lists.
@@ -244,40 +251,14 @@ function invariantRows(stats) {
  * Build controls using PixelPatrol's existing form styles.
  */
 function buildControls(container) {
-  const controls = document.createElement('div');
-
-  controls.style.cssText =
-    'display:flex;align-items:center;flex-wrap:wrap;' +
-    'gap:20px;margin-bottom:14px;font-size:0.88em';
+  const controls = buildControlsContainer(container);
 
   // Linear / logarithmic switch.
-  const scaleWrap = document.createElement('div');
-
-  scaleWrap.style.cssText =
-    'display:flex;align-items:center;gap:10px';
-
-  const linearLabel = document.createElement('span');
-  linearLabel.textContent = 'Linear bins';
-
-  const switchWrap = document.createElement('div');
-  switchWrap.className = 'form-check form-switch mb-0';
-
-  const logToggle = document.createElement('input');
-  logToggle.className = 'form-check-input';
-  logToggle.type = 'checkbox';
-  logToggle.checked = true;
-  logToggle.setAttribute('role', 'switch');
-  logToggle.setAttribute('aria-label', 'Logarithmic bins');
-
-  switchWrap.appendChild(logToggle);
-
-  const logLabel = document.createElement('span');
-  logLabel.textContent = 'Logarithmic bins';
-
-  scaleWrap.append(linearLabel, switchWrap, logLabel);
-
-  // Include / exclude IDs
-  controls.appendChild(scaleWrap);
+  const logToggle = buildToggle(controls, {
+    leftLabel: 'Linear bins',
+    rightLabel: 'Logarithmic bins',
+    checked: true,
+  });
 
   // Interactive bin count.
   const binWrap = document.createElement('label');
@@ -307,8 +288,6 @@ function buildControls(container) {
 
   binWrap.append(binLabel, binSlider, binValue);
   controls.appendChild(binWrap);
-
-  container.appendChild(controls);
 
   return { controls, logToggle, binSlider };
 }
@@ -375,7 +354,7 @@ export default {
   },
 
   async overviewPlot(container, ctx) {
-    const stats = await querySizeStats(ctx, true);
+    const stats = await querySizeStats(ctx);
 
     if (!stats.total) {
       return false;

@@ -4,6 +4,9 @@ import {
   buildLabelIdSelector,
   filteredLabelIdsExpr,
   filteredLabelAreasExpr,
+  sortLabelIds,
+  buildControlsContainer,
+  buildToggle,
 } from './shared.js';
 
 // ---------------------------------------------------------------------------
@@ -72,13 +75,9 @@ async function queryStats(ctx, source) {
 
 
 function getLabelIds(stats) {
-  return [...new Set(stats.map(row => String(row.__cat__)))]
-    .sort((a, b) => {
-      const x = BigInt(a);
-      const y = BigInt(b);
-
-      return x < y ? -1 : x > y ? 1 : 0;
-    });
+  return sortLabelIds(
+    [...new Set(stats.map(row => String(row.__cat__)))]
+  );
 }
 
 
@@ -255,61 +254,15 @@ async function renderDistribution(
 // ---------------------------------------------------------------------------
 
 function buildControls(container) {
-  const controls = document.createElement('div');
+  const controls = buildControlsContainer(container);
 
-  controls.style.cssText = `
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 20px;
-    margin-bottom: 14px;
-    font-size: 0.88em;
-  `;
+  const relativeToggle = buildToggle(controls, {
+    leftLabel: 'Absolute size',
+    rightLabel: 'Relative size',
+    checked: false,
+  });
 
-  // Absolute / Relative size toggle
-
-  const sizeWrap = document.createElement('div');
-
-  sizeWrap.style.cssText = `
-    display: flex;
-    align-items: center;
-    gap: 10px;
-  `;
-
-  const absoluteLabel = document.createElement('span');
-  absoluteLabel.textContent = 'Absolute size';
-
-  const switchWrap = document.createElement('div');
-  switchWrap.className = 'form-check form-switch mb-0';
-
-  const relativeToggle = document.createElement('input');
-
-  relativeToggle.className = 'form-check-input';
-  relativeToggle.type = 'checkbox';
-  relativeToggle.checked = false;
-
-  relativeToggle.setAttribute('role', 'switch');
-  relativeToggle.setAttribute('aria-label', 'Relative size');
-
-  switchWrap.appendChild(relativeToggle);
-
-  const relativeLabel = document.createElement('span');
-  relativeLabel.textContent = 'Relative size';
-
-  sizeWrap.append(
-    absoluteLabel,
-    switchWrap,
-    relativeLabel
-  );
-
-  controls.appendChild(sizeWrap);
-
-  container.appendChild(controls);
-
-  return {
-    controls,
-    relativeToggle,
-  };
+  return { controls, relativeToggle };
 }
 
 

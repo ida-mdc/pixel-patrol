@@ -36,7 +36,7 @@ return [...new Set(
 /**
  * Sort label IDs numerically without losing integer precision.
  */
-function sortLabelIds(ids) {
+export function sortLabelIds(ids) {
 return [...ids].sort((a, b) => {
     const x = BigInt(a);
     const y = BigInt(b);
@@ -139,6 +139,68 @@ if (!excludedIds.length) {
 }
 
 return `len(${filteredLabelIdsExpr(excludedIds)})`;
+}
+
+
+/**
+ * Build a shared container for widget controls.
+ */
+export function buildControlsContainer(container) {
+  const controls = document.createElement('div');
+
+  controls.style.cssText = `
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 20px;
+    margin-bottom: 14px;
+    font-size: 0.88em;
+  `;
+
+  container.appendChild(controls);
+
+  return controls;
+}
+
+
+/**
+ * Build a labeled switch and return its input element.
+ */
+export function buildToggle(
+  container,
+  { leftLabel, rightLabel, checked = false }
+) {
+  const wrap = document.createElement('div');
+
+  wrap.style.cssText = `
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  `;
+
+  const left = document.createElement('span');
+  left.textContent = leftLabel;
+
+  const switchWrap = document.createElement('div');
+  switchWrap.className = 'form-check form-switch mb-0';
+
+  const toggle = document.createElement('input');
+
+  toggle.className = 'form-check-input';
+  toggle.type = 'checkbox';
+  toggle.checked = checked;
+  toggle.setAttribute('role', 'switch');
+  toggle.setAttribute('aria-label', rightLabel);
+
+  switchWrap.appendChild(toggle);
+
+  const right = document.createElement('span');
+  right.textContent = rightLabel;
+
+  wrap.append(left, switchWrap, right);
+  container.appendChild(wrap);
+
+  return toggle;
 }
 
 
@@ -592,4 +654,5 @@ return {
     }
     },
 };
+
 }
