@@ -95,3 +95,71 @@ def test_one_processor_raising_leaves_the_others_output_intact(monkeypatch):
     assert obs_rows[0]["num_pixels"] == 4096
     assert "histogram_min" in obs_rows[0]
     assert "min_intensity" not in obs_rows[0]
+
+
+# ---------------------------------------------------------------------------
+# Record kind
+# ---------------------------------------------------------------------------
+
+
+def test_label_kind_override_skips_intensity_processors():
+    record = _real_record()
+
+    result = _run_record(
+        record, record.data, (0, 0), 0, None,
+        PROCESSORS,
+        ProcessingConfig(record_kind="label"),
+        "/data/x.tif",
+    )
+
+    assert result.leaf_rows == []
+    assert result.chunk_rows, "ThumbnailProcessor should still run"
+
+    assert result.image_meta["size_Y"] == 64
+    assert result.image_meta["size_X"] == 64
+    assert result.image_meta["dtype"] == "uint16"
+
+
+def test_intensity_kind_override_keeps_intensity_processors():
+    record = _real_record()
+
+    result = _run_record(
+        record, record.data, (0, 0), 0, None,
+        PROCESSORS,
+        ProcessingConfig(record_kind="intensity"),
+        "/data/x.tif",
+    )
+
+    assert result.leaf_rows
+    assert "min_intensity" in result.leaf_rows[0]
+    assert "histogram_min" in result.leaf_rows[0]
+    assert result.chunk_rows
+
+
+@pytest.mark.parametrize("record_kind", [None, "label", "intensity"])
+def test_record_kind_override_does_not_modify_original_record(record_kind):
+    record = _real_record()
+
+    _run_record(
+        record, record.data, (0, 0), 0, None,
+        PROCESSORS,
+        ProcessingConfig(record_kind=record_kind),
+        "/data/x.tif",
+    )
+
+    assert record.kind == "intensity"
+
+
+def test_default_config_preserves_loader_record_kind():
+    data = np.zeros((64, 64), dtype=np.uint16)
+    record = record_from(data, {"dim_order": "YX"}, kind="label")
+
+    result = _run_record(
+        record, record.data, (0, 0), 0, None,
+        PROCESSORS,
+        ProcessingConfig(),
+        "/data/x.tif",
+    )
+
+    assert result.leaf_rows == []
+    assert result.chunk_rows

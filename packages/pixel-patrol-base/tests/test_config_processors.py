@@ -70,3 +70,68 @@ class TestProcessorSelection:
 
         assert config.processors_included == set()
         assert config.processors_excluded == set()
+
+
+class TestProcessorKindSelection:
+
+    def test_label_kind_excludes_intensity_processors(self):
+        config = ProcessingConfig(record_kind="label")
+        filtered = _apply_processor_filter(
+            discover_processor_plugins(), config
+        )
+        names = {p.NAME for p in filtered}
+
+        assert "raster-basic" not in names
+        assert "raster-histogram" not in names
+        assert "thumbnail" in names
+
+    def test_intensity_kind_keeps_intensity_processors(self):
+        config = ProcessingConfig(record_kind="intensity")
+        filtered = _apply_processor_filter(
+            discover_processor_plugins(), config
+        )
+        names = {p.NAME for p in filtered}
+
+        assert "raster-basic" in names
+        assert "raster-histogram" in names
+        assert "thumbnail" in names
+
+    def test_label_kind_filters_explicitly_included_processor(self):
+        config = ProcessingConfig(
+            record_kind="label",
+            processors_included={"raster-basic"},
+        )
+        filtered = _apply_processor_filter(
+            discover_processor_plugins(), config
+        )
+
+        assert filtered == []
+
+    def test_label_kind_filters_mixed_processor_selection(self):
+        config = ProcessingConfig(
+            record_kind="label",
+            processors_included={"raster-basic", "thumbnail"},
+        )
+        filtered = _apply_processor_filter(
+            discover_processor_plugins(), config
+        )
+
+        assert len(filtered) == 1
+        assert filtered[0].NAME == "thumbnail"
+
+    def test_label_kind_respects_processor_exclusion(self):
+        config = ProcessingConfig(
+            record_kind="label",
+            processors_excluded={"thumbnail"},
+        )
+        filtered = _apply_processor_filter(
+            discover_processor_plugins(), config
+        )
+        names = {p.NAME for p in filtered}
+
+        assert "thumbnail" not in names
+        assert "raster-basic" not in names
+        assert "raster-histogram" not in names
+
+    def test_record_kind_default(self):
+        assert ProcessingConfig().record_kind is None
