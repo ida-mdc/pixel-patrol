@@ -20,6 +20,7 @@ CONFIG_TO_ARG = {
     "processors_included": "processors_include",
     "processors_excluded": "processors_exclude",
     "selected_file_extensions": "file_extensions",
+    "record_kind": "labels",
 }
 ARG_TO_API = {arg: name for name, arg in CONFIG_TO_ARG.items()}
 
@@ -27,7 +28,8 @@ ARG_TO_API = {arg: name for name, arg in CONFIG_TO_ARG.items()}
 NOT_PROCESS_FILES_ARGS = {"base_directory", "loader", "output", "paths", "name", "scheduler", "open_viewer"}
 # Launcher form field names that differ from the arg name.
 ARG_TO_FORM = {"name": "project_name", "output": "output_path"}
-NOT_IN_LAUNCHER = {"open_viewer"}
+# TODO: Remove "labels" once label mode is supported by the launcher.
+NOT_IN_LAUNCHER = {"open_viewer", "labels"}
 
 LAUNCHER_HTML = (Path(pixel_patrol_base.__file__).parent / "launch_assets" / "index.html").read_text(encoding="utf-8")
 
