@@ -143,7 +143,7 @@ class ThumbnailProcessor:
     NAME        = "thumbnail"
     DESCRIPTION = "Generates a small downsampled RGBA thumbnail of each image, assembled from per-chunk spatial patches."
     CHUNK_KIND  = ChunkKind.MEMORY
-    INPUT       = RecordSpec(axes={"X", "Y"}, kinds={"intensity"})
+    INPUT = RecordSpec(axes={"X", "Y"}, kinds={"intensity", "label"})
     OUTPUT      = "features"
     OUTPUT_SCHEMA: Dict[str, Any] = {
         "thumbnail":          bytes,

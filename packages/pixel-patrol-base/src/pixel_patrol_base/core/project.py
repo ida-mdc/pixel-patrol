@@ -9,6 +9,7 @@ import polars as pl
 from pixel_patrol_base.core import processing, validation
 from pixel_patrol_base.core.contracts import PixelPatrolLoader
 from pixel_patrol_base.core.processing_config import ProcessingConfig
+from pixel_patrol_base.core.specs import is_kind_match
 from pixel_patrol_base.plugin_registry import discover_loader, discover_processor_plugins
 from pixel_patrol_base.utils.path_utils import process_new_paths_for_redundancy, resolve_parquet_output_path
 from pixel_patrol_base.io.parquet_io import save_parquet
@@ -366,8 +367,20 @@ def _filter_processors(processors: list, config: "ProcessingConfig") -> list:
         raise ValueError(f"Unknown processor(s): {', '.join(sorted(unknown))}. "
                          f"Available: {', '.join(sorted(p.NAME for p in processors))}.")
     if config.processors_included:
-        return [p for p in processors if p.NAME in config.processors_included]
-    return [p for p in processors if p.NAME not in config.processors_excluded]
+        processors = [p for p in processors if p.NAME in config.processors_included]
+    else:
+        processors = [p for p in processors if p.NAME not in config.processors_excluded]
+    
+    if config.record_kind is not None:
+        processors = [
+            p for p in processors
+            if is_kind_match(
+                config.record_kind,
+                p.INPUT.kinds,
+                p.INPUT.kind_patterns,
+            )
+        ]
+    return processors
 
 
 def _resolve_extensions(

@@ -50,6 +50,8 @@ def process_files(
         omit_base_dir: bool = False,
         # --- Logging ---
         log_file: bool = False,
+        # --- Record kind ---
+        record_kind: Optional[str] = None,
 ) -> Project:
     """
     Process files in the project and write the .parquet table.
@@ -90,7 +92,8 @@ def process_files(
                                     local filesystem paths (default: False).
         log_file:                   Write a DEBUG-level log file alongside the output parquet.
                                     INFO and WARNING still appear in the terminal as usual.
-
+        record_kind:                Override the record kind provided by the loader
+                                    (e.g. "label"). None preserves the loader's kind.
     Returns:
         The project (use api.load(output_path) to access the results as a DataFrame).
     """
@@ -99,6 +102,7 @@ def process_files(
     processing_config = ProcessingConfig.from_user_args(
         processors_included=processors_included or set(),
         processors_excluded=processors_excluded or set(),
+        record_kind=record_kind,
         selected_file_extensions=selected_file_extensions or "all",
         max_workers=max_workers,
         mb_per_worker=mb_per_worker,

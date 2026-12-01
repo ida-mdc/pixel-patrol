@@ -650,6 +650,9 @@ def _run_record(
     the specific chunk to build - which may be record.data itself (origin=0) or a
     sub-region of it (data=record.data[slices], origin=slice start).
     """
+    if config.record_kind is not None:
+        record = replace(record, kind=config.record_kind)
+
     image_meta = _extract_image_meta(record)
     mem_record = _build_record(record, data, origin)
     mem_record.meta["full_shape"] = tuple(record.data.shape)  # lets processors locate their chunk in the whole image

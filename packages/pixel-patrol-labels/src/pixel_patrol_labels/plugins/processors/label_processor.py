@@ -91,7 +91,7 @@ class LabelProcessor:
     # DEFAULT_ENABLED = False # temp_
     DESCRIPTION = "Computes basic label counts and size statistics for integer label masks."
     CHUNK_KIND  = ChunkKind.LEAF
-    INPUT       = RecordSpec(axes=set(), kinds={"intensity"})
+    INPUT       = RecordSpec(axes=set(), kinds={"label"})
     OUTPUT      = "features"
 
     METRICS: Tuple[RasterMetricSpec, ...] = (

@@ -64,6 +64,8 @@ PROCESS_ARGS = [
         "Free-form description of the data or the project, shown below the title in the viewer and embedded in the parquet metadata.")),
 
     # ── What gets measured ──
+    ProcessArg("labels", flag=True,
+           help="Treat input images as label masks instead of intensity images."),
     ProcessArg("processors_include", metavar="NAME", multiple=True, help=(
         "Run only these processors by ID (e.g. raster-basic, thumbnail). If set, the exclude list is ignored.")),
     ProcessArg("processors_exclude", metavar="NAME", multiple=True,

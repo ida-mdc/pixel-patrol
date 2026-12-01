@@ -43,6 +43,7 @@ def cli():
 @_process_options
 def process(base_directory: Path, output: Path, loader: str | None, paths: tuple[str, ...],
             file_extensions: tuple[str, ...], name: str | None, flavor: str | None, description: str | None,
+            labels: bool,
             processors_include: tuple[str, ...], processors_exclude: tuple[str, ...],
             slice_size: tuple[str, ...],
             max_workers: int | None, mb_per_worker: float | None,
@@ -81,6 +82,7 @@ def process(base_directory: Path, output: Path, loader: str | None, paths: tuple
 
     _process_kwargs = dict(
         selected_file_extensions=selected_extensions,
+        record_kind="label" if labels else "intensity", # temporary: open to discuss; otherwise: else None
         processors_included=set(processors_include) if processors_include else None,
         processors_excluded=set(processors_exclude) if processors_exclude else None,
         mb_per_worker=mb_per_worker,
