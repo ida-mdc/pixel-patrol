@@ -298,6 +298,8 @@ export default {
     '',
     '- **Absolute size** – Number of pixels or voxels per label.',
     '- **Relative size** – Percentage of the total mask area or volume.',
+    'Relative label sizes represent the percentage of the original mask occupied by each label.',
+    'Excluding label IDs does not change the relative sizes of the remaining labels.',
     '',
     '**Exclude label IDs**',
     '',
