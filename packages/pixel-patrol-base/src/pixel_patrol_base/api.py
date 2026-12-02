@@ -5,6 +5,7 @@ from typing import Union, Iterable, List, Optional, Callable, Set, Dict
 from pixel_patrol_base.core.project import Project
 from pixel_patrol_base.core.processing_config import ProcessingConfig
 from pixel_patrol_base.core.project_metadata import ProjectMetadata
+from pixel_patrol_base.exceptions import UserFileNotFoundError, UserValueError
 from pixel_patrol_base.io.parquet_io import load_parquet
 from pixel_patrol_base.viewer_pages import build_single_file_viewer_html, build_github_pages_site
 from pixel_patrol_base.viewer_server import serve_viewer
@@ -263,7 +264,7 @@ def _resolve_parquet_path(source: Union[Project, Path, str]) -> Path:
     if isinstance(source, Project):
         p = source.get_output_path()
         if p is None:
-            raise ValueError(
+            raise UserValueError(
                 "Project has no output path. "
                 "Pass an explicit parquet path or call process_files() first."
             )
@@ -272,7 +273,7 @@ def _resolve_parquet_path(source: Union[Project, Path, str]) -> Path:
         path = Path(source).resolve()
 
     if not path.exists():
-        raise FileNotFoundError(f"Parquet file not found: {path}")
+        raise UserFileNotFoundError(f"Parquet file not found: {path}")
     if path.suffix.lower() != ".parquet":
-        raise ValueError(f"Expected a .parquet file, got: {path}")
+        raise UserValueError(f"Expected a .parquet file, got: {path}")
     return path

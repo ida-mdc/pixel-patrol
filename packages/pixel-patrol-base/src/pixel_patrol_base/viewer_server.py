@@ -33,6 +33,8 @@ import importlib.resources
 import tempfile
 from urllib.parse import urlencode, urlsplit
 
+from pixel_patrol_base.exceptions import UserFileNotFoundError, UserValueError
+
 
 def _js(value) -> str:
     """Serialise a value as JSON safe to embed in an inline <script>.
@@ -123,7 +125,7 @@ def find_viewer_dist() -> Path:
     if (candidate / "index.html").exists():
         return candidate.resolve()
 
-    raise FileNotFoundError(
+    raise UserFileNotFoundError(
         "Viewer not built.\n"
         "Run:  cd viewer && npm install && npm run build\n"
         "Then retry the command."
@@ -143,19 +145,24 @@ def _setup_duckdb(parquet_path: Path):
 
     conn = duckdb.connect()
     escaped = str(parquet_path).replace("'", "''")
-    conn.execute(
-        f"CREATE VIEW pp_all AS "
-        f"SELECT *, row_number() OVER () - 1 AS file_row_number "
-        f"FROM read_parquet('{escaped}')"
-    )
-    has_obs_level = conn.execute(
-        "SELECT COUNT(*) > 0 FROM information_schema.columns "
-        "WHERE table_name = 'pp_all' AND column_name = 'obs_level'"
-    ).fetchone()[0]
-    if has_obs_level:
-        conn.execute("CREATE VIEW pp_data AS SELECT * FROM pp_all WHERE obs_level = 0")
-    else:
-        conn.execute("CREATE VIEW pp_data AS SELECT * FROM pp_all")
+    try:
+        conn.execute(
+            f"CREATE VIEW pp_all AS "
+            f"SELECT *, row_number() OVER () - 1 AS file_row_number "
+            f"FROM read_parquet('{escaped}')"
+        )
+        has_obs_level = conn.execute(
+            "SELECT COUNT(*) > 0 FROM information_schema.columns "
+            "WHERE table_name = 'pp_all' AND column_name = 'obs_level'"
+        ).fetchone()[0]
+        if has_obs_level:
+            conn.execute("CREATE VIEW pp_data AS SELECT * FROM pp_all WHERE obs_level = 0")
+        else:
+            conn.execute("CREATE VIEW pp_data AS SELECT * FROM pp_all")
+    except duckdb.Error as exc:
+        conn.close()
+        detail = str(exc).splitlines()[0].strip()
+        raise UserValueError(f"Could not read parquet file '{parquet_path}': {detail}") from exc
 
     meta = _read_parquet_meta(conn, escaped)
     _restrict_to_report(conn, parquet_path)
@@ -573,7 +580,7 @@ def serve_viewer(
     """
     parquet_path = Path(parquet_path).resolve()
     if not parquet_path.exists():
-        raise FileNotFoundError(parquet_path)
+        raise UserFileNotFoundError(f"Parquet file not found: {parquet_path}")
 
     dist_dir = dist_dir or find_viewer_dist()
 
@@ -582,12 +589,12 @@ def serve_viewer(
     if extension:
         extension_dirs.append(Path(extension).resolve())
 
+    duck_conn, parquet_meta = _setup_duckdb(parquet_path)
+
     import click
     click.echo(f"Serving parquet  : {parquet_path}")
     for d in extension_dirs:
         click.echo(f"Extension        : {d}")
-
-    duck_conn, parquet_meta = _setup_duckdb(parquet_path)
     query_lock = threading.Lock()
 
     handler = type(

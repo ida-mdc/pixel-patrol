@@ -90,13 +90,13 @@ def validate_and_filter_extensions(extensions: Set[str], supported_extensions: S
     Helper method to filter user-provided extensions against supported ones
     and log warnings for unsupported extensions.
     """
-    supported_extensions = extensions.intersection(supported_extensions)
-    unsupported_extensions = extensions - supported_extensions
+    filtered = extensions.intersection(supported_extensions)
+    unsupported = extensions - filtered
 
-    if unsupported_extensions:
+    if unsupported:
         logger.warning(
-            f"Project Core: The following file extensions are not supported and will be ignored: "
-            f"{', '.join(unsupported_extensions)}. "
-            f"Supported extensions (after filtering): {', '.join(sorted(supported_extensions))}."
+            "Project Core: Unsupported file extension(s) ignored: %s. Supported by loader: %s.",
+            ", ".join(sorted(unsupported)),
+            ", ".join(sorted(supported_extensions)),
         )
-    return supported_extensions
+    return filtered

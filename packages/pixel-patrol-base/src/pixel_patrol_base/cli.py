@@ -329,8 +329,13 @@ def _parse_dims(dims: tuple) -> dict:
 
 
 def _parse_filter(filter_col, filter_op, filter_value) -> dict | None:
-    """Build filter_by dict from CLI args, or None if incomplete."""
-    if filter_col and filter_op and filter_value:
+    """Build filter_by dict from CLI args, or None if none given. Rejects partial flags."""
+    provided = [filter_col is not None, filter_op is not None, filter_value is not None]
+    if any(provided) and not all(provided):
+        raise click.BadParameter(
+            "Filtering requires all three options together: --filter-col, --filter-op, and --filter-val."
+        )
+    if all(provided):
         return {filter_col: {"op": filter_op, "value": filter_value}}
     return None
 
