@@ -11,8 +11,26 @@ from pixel_patrol_base.api import (
     build_viewer as api_build_viewer,
 )
 
+from pixel_patrol_base.exceptions import PixelPatrolUserError, UserPermissionError, UserValueError
 from pixel_patrol_base.launch_server import serve_launch
 from pixel_patrol_base.process_args import PROCESS_ARGS
+
+
+class ClickGroupWithStackTraceOutputHidden(click.Group):
+    """Click group that prints expected user errors cleanly without a traceback.
+
+    Unexpected exceptions propagate normally so real bugs keep their full stack traces.
+    """
+
+    def invoke(self, ctx):
+        try:
+            return super().invoke(ctx)
+        except KeyboardInterrupt:
+            click.echo("\nCancelled.", err=True)
+            raise SystemExit(1)
+        except PixelPatrolUserError as e:
+            click.echo(f"Error: {e}", err=True)
+            raise SystemExit(1)
 
 
 def _process_options(command):
@@ -27,7 +45,7 @@ def _process_options(command):
     return command
 
 
-@click.group()
+@click.group(cls=ClickGroupWithStackTraceOutputHidden)
 @click.version_option(package_name="pixel-patrol-base")
 def cli():
     """
@@ -63,6 +81,8 @@ def process(base_directory: Path, output: Path, loader: str | None, paths: tuple
     \b
       pixel-patrol process path/to/images/ -o results.parquet --loader bioio --view
     """
+    parsed_slice_size = _parse_slice_size(slice_size) if slice_size else None
+
     base_directory = base_directory.resolve()
 
     if name is None:
@@ -84,7 +104,7 @@ def process(base_directory: Path, output: Path, loader: str | None, paths: tuple
         processors_excluded=set(processors_exclude) if processors_exclude else None,
         mb_per_worker=mb_per_worker,
         max_images_per_task=max_images_per_task,
-        slice_size=_parse_slice_size(slice_size) if slice_size else None,
+        slice_size=parsed_slice_size,
         rows_per_part=rows_per_part,
         flavor=flavor or None,
         description=description or None,
@@ -93,16 +113,16 @@ def process(base_directory: Path, output: Path, loader: str | None, paths: tuple
         log_file=log_file,
     )
 
-    try:
-        if scheduler:
-            click.echo(f"Connecting to Dask scheduler at '{scheduler}'...")
-            with Client(scheduler) as _client:
-                process_files(my_project, **_process_kwargs)
-        else:
-            process_files(my_project, max_workers=max_workers, **_process_kwargs)
-    except KeyboardInterrupt:
-        click.echo("\nCancelled.")
-        raise SystemExit(1)
+    if scheduler:
+        click.echo(f"Connecting to Dask scheduler at '{scheduler}'...")
+        try:
+            client = Client(scheduler)
+        except (ValueError, OSError, TimeoutError) as e:
+            raise UserValueError(f"Could not connect to Dask scheduler '{scheduler}': {e}") from e
+        with client:
+            process_files(my_project, **_process_kwargs)
+    else:
+        process_files(my_project, max_workers=max_workers, **_process_kwargs)
 
     if not my_project.output_written:
         click.echo("No output written, see warnings above.", err=True)
@@ -114,7 +134,7 @@ def process(base_directory: Path, output: Path, loader: str | None, paths: tuple
 
 
 @cli.command()
-@click.option('--port', type=int, default=8051, show_default=True,
+@click.option('--port', type=click.IntRange(0, 65535), default=8051, show_default=True,
               help='Port number for the report manager server.')
 @click.option('--no-browser', is_flag=True, default=False,
               help='Do not open the browser automatically.')
@@ -155,7 +175,7 @@ def _filter_options(fn):
 @cli.command()
 @click.argument('parquet_file',
                 type=click.Path(exists=True, file_okay=True, dir_okay=False, readable=True, path_type=Path))
-@click.option('--port', type=int, default=8052, show_default=True,
+@click.option('--port', type=click.IntRange(0, 65535), default=8052, show_default=True,
               help='Port for the local viewer server.')
 @click.option('--no-browser', is_flag=True, default=False,
               help='Do not open the browser automatically.')
@@ -215,7 +235,10 @@ def build_viewer_html(output: Path, offline: bool):
     Otherwise, writes a GitHub Pages-style site folder; the viewer (index.html + assets +
     extensions) is in OUTPUT/viewer/.
     """
-    api_build_viewer(output, offline=offline)
+    try:
+        api_build_viewer(output, offline=offline)
+    except PermissionError as e:
+        raise UserPermissionError(f"Cannot write to '{output}': permission denied.") from e
 
 
 @cli.command("list")
@@ -271,8 +294,11 @@ def schema(output: Path, print_: bool, no_widgets: bool, fmt: str):
     if print_:
         click.echo(text)
     else:
-        output.parent.mkdir(parents=True, exist_ok=True)
-        output.write_text(text)
+        try:
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_text(text)
+        except PermissionError as e:
+            raise UserPermissionError(f"Cannot write to '{output}': permission denied.") from e
         click.echo(f"Wrote schema {fmt} to '{output}'.")
 
 
@@ -283,10 +309,16 @@ def _parse_slice_size(items: tuple) -> dict:
         if "=" not in item:
             raise click.BadParameter(f"Expected format DIM=SIZE (e.g. Z=1), got: {item!r}")
         k, v = item.split("=", 1)
+        k = k.strip()
+        if not k:
+            raise click.BadParameter(f"Expected format DIM=SIZE (e.g. Z=1), got: {item!r}")
         try:
-            result[k.strip()] = int(v.strip())
+            sz = int(v.strip())
         except ValueError:
             raise click.BadParameter(f"Size must be an integer, got: {v!r}")
+        if sz != -1 and sz < 1:
+            raise click.BadParameter(f"Size for '{k}' must be -1 or a positive integer, got: {sz}")
+        result[k] = sz
     return result
 
 
@@ -299,6 +331,8 @@ def _parse_dims(dims: tuple) -> dict:
             raise click.BadParameter(f"Expected format key=value (e.g. z=1), got: {s!r}")
         k, v = s.split("=", 1)
         k, v = k.strip(), v.strip()
+        if not k or not v:
+            raise click.BadParameter(f"Expected format key=value (e.g. z=1), got: {s!r}")
         if v.startswith(k):
             raise click.BadParameter(f"Use {k}=<value> (e.g. {k}=1), not {k}={v}")
         result[k] = v
@@ -306,8 +340,13 @@ def _parse_dims(dims: tuple) -> dict:
 
 
 def _parse_filter(filter_col, filter_op, filter_value) -> dict | None:
-    """Build filter_by dict from CLI args, or None if incomplete."""
-    if filter_col and filter_op and filter_value:
+    """Build filter_by dict from CLI args, or None if none given. Rejects partial flags."""
+    provided = [filter_col is not None, filter_op is not None, filter_value is not None]
+    if any(provided) and not all(provided):
+        raise click.BadParameter(
+            "Filtering requires all three options together: --filter-col, --filter-op, and --filter-val."
+        )
+    if all(provided):
         return {filter_col: {"op": filter_op, "value": filter_value}}
     return None
 

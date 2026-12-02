@@ -4,6 +4,8 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Union, Optional, Tuple, Set
 
+from pixel_patrol_base.exceptions import UserFileNotFoundError, UserValueError
+
 logger = logging.getLogger(__name__)
 
 
@@ -12,8 +14,7 @@ def validate_project_name(name: str):
         logger.error(f"Project name '{name}' is not a string type.")
         raise TypeError("Project name must be a string.")
     if not name or not name.strip():
-        logger.error("Project name cannot be empty or just whitespace.")
-        raise ValueError("Project name cannot be empty or just whitespace.")
+        raise UserValueError("Project name cannot be empty or just whitespace.")
 
 
 def _is_valid_directory(path_to_check: Path) -> Tuple[bool, Optional[str]]:
@@ -33,11 +34,9 @@ def resolve_and_validate_base_dir(path_to_validate: Union[str, Path]) -> Path:
 
     if not is_valid:
         if reason == "not found":
-            logger.error(f"Project base directory not found: {resolved_path}.")
-            raise FileNotFoundError(f"Project base directory not found: {resolved_path}")
+            raise UserFileNotFoundError(f"Project base directory not found: {resolved_path}")
         elif reason == "not a directory":
-            logger.error(f"Project base directory is not a directory: {resolved_path}.")
-            raise ValueError(f"Project base directory is not a directory: {resolved_path}")
+            raise UserValueError(f"Project base directory is not a directory: {resolved_path}")
     return resolved_path
 
 
@@ -91,13 +90,13 @@ def validate_and_filter_extensions(extensions: Set[str], supported_extensions: S
     Helper method to filter user-provided extensions against supported ones
     and log warnings for unsupported extensions.
     """
-    supported_extensions = extensions.intersection(supported_extensions)
-    unsupported_extensions = extensions - supported_extensions
+    filtered = extensions.intersection(supported_extensions)
+    unsupported = extensions - filtered
 
-    if unsupported_extensions:
+    if unsupported:
         logger.warning(
-            f"Project Core: The following file extensions are not supported and will be ignored: "
-            f"{', '.join(unsupported_extensions)}. "
-            f"Supported extensions (after filtering): {', '.join(sorted(supported_extensions))}."
+            "Project Core: Unsupported file extension(s) ignored: %s. Supported by loader: %s.",
+            ", ".join(sorted(unsupported)),
+            ", ".join(sorted(supported_extensions)),
         )
-    return supported_extensions
+    return filtered

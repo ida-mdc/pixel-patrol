@@ -5,6 +5,8 @@ import importlib.metadata
 import logging
 from typing import TYPE_CHECKING, List, Type, Union
 
+from pixel_patrol_base.exceptions import LoaderNotFoundError
+
 if TYPE_CHECKING:
     from pixel_patrol_base.core.contracts import PixelPatrolLoader, PixelPatrolProcessor
     PixelPluginClass = Union[Type[PixelPatrolLoader], Type[PixelPatrolProcessor]]
@@ -17,7 +19,8 @@ def discover_loader(loader_id: str) -> PixelPatrolLoader:
     for loader_plugin in plugins:
         if loader_plugin.NAME == loader_id:
             return loader_plugin()
-    raise RuntimeError(f'Could not find loader plugin "{loader_id}" in discovered loader plugins: {[plugin.NAME for plugin in plugins]}')
+    available = ", ".join(sorted(plugin.NAME for plugin in plugins)) or "(none)"
+    raise LoaderNotFoundError(f"Unknown loader '{loader_id}'. Available: {available}.")
 
 def discover_processor_plugins() -> List[PixelPatrolProcessor]:
     plugins = discover_plugins_from_entrypoints("pixel_patrol.processor_plugins")

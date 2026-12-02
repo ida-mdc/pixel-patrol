@@ -11,6 +11,7 @@ from pixel_patrol_base.config import (
     MIN_MB_PER_WORKER, MIN_PARQUET_ROW_GROUP_SIZE, MIN_ROWS_PER_PART,
 )
 from pixel_patrol_base.core.project_metadata import ProjectMetadata
+from pixel_patrol_base.exceptions import UserValueError
 
 logger = logging.getLogger(__name__)
 
@@ -56,18 +57,18 @@ class ProcessingConfig:
                 "processors_excluded will be ignored."
             )
         if self.max_workers is not None and self.max_workers < 1:
-            raise ValueError("max_workers must be a positive integer or None.")
+            raise UserValueError("max_workers must be a positive integer or None.")
         if self.mb_per_worker is not None and self.mb_per_worker <= 0:
-            raise ValueError("mb_per_worker must be positive.")
+            raise UserValueError("mb_per_worker must be positive.")
         if self.max_images_per_task < 1:
-            raise ValueError("max_images_per_task must be a positive integer.")
+            raise UserValueError("max_images_per_task must be a positive integer.")
         if self.slice_size is not None:
             self.slice_size = {dim.upper(): sz for dim, sz in self.slice_size.items()}
             for dim, sz in self.slice_size.items():
                 if sz != -1 and sz < 1:
-                    raise ValueError(f"slice_size['{dim}'] must be -1 or a positive integer.")
+                    raise UserValueError(f"slice_size['{dim}'] must be -1 or a positive integer.")
         if self.rows_per_part < 1:
-            raise ValueError("rows_per_part must be a positive integer.")
+            raise UserValueError("rows_per_part must be a positive integer.")
 
     @classmethod
     def from_user_args(cls, **kwargs) -> ProcessingConfig:

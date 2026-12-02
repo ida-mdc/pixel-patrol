@@ -13,6 +13,7 @@ import polars as pl
 import pyarrow.parquet as pq
 
 from pixel_patrol_base.core.project_metadata import ProjectMetadata
+from pixel_patrol_base.exceptions import UserFileNotFoundError, UserValueError
 
 logger = logging.getLogger(__name__)
 
@@ -90,9 +91,9 @@ def load_parquet(src: Path) -> Tuple[pl.DataFrame, ProjectMetadata]:
     """
     src = Path(src)
     if not src.exists():
-        raise FileNotFoundError(f"Parquet file not found: {src}")
+        raise UserFileNotFoundError(f"Parquet file not found: {src}")
     if src.suffix.lower() != ".parquet":
-        raise ValueError(f"Expected a .parquet file, got: {src}")
+        raise UserValueError(f"Expected a .parquet file, got: {src}")
 
     try:
         raw_meta = {
@@ -100,7 +101,7 @@ def load_parquet(src: Path) -> Tuple[pl.DataFrame, ProjectMetadata]:
             for k, v in (pq.read_metadata(src).metadata or {}).items()
         }
     except Exception as e:
-        raise ValueError(f"Could not read parquet metadata from '{src}': {e}") from e
+        raise UserValueError(f"Could not read parquet metadata from '{src}': {e}") from e
 
     metadata = ProjectMetadata.from_parquet_meta(raw_meta)
 
