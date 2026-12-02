@@ -3,9 +3,9 @@
   "plugins": [
     "./label_presence.js",
     "./label_count.js",
+    "./label_area_composition.js",
     "./label_size_distribution.js",
     "./label_size_distribution_per_id.js",
-    "./label_size_statistics.js",
-    "./label_area_composition.js"
+    "./label_size_statistics.js"
   ]
 }
