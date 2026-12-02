@@ -115,6 +115,7 @@ def test_set_with_loader_only_unsupported_returns_empty(stub_loader, caplog):
     with caplog.at_level(logging.WARNING):
         result = _resolve_extensions({"xyz", "abc"}, loader=stub_loader)
     assert result == set()
+    assert "Supported by loader: jpg, png, tif, tiff" in caplog.text
     assert "No loader-supported file extensions provided" in caplog.text
 
 
