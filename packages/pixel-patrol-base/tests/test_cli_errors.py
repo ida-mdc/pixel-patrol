@@ -91,7 +91,7 @@ def test_process_glob_output_path_prints_clean_message(tmp_path):
     assert "Error: Output path must not contain" in result.output
 
 
-@pytest.mark.parametrize("bad_slice", ["Z", "Z=abc", "Z=0", "Z=-2"])
+@pytest.mark.parametrize("bad_slice", ["Z", "=1", "Z=abc", "Z=0", "Z=-2"])
 def test_process_invalid_slice_size_fails_before_creating_output_dir(tmp_path, bad_slice):
     data_dir = tmp_path / "data"
     data_dir.mkdir()
@@ -170,3 +170,54 @@ def test_view_partial_filter_options_rejected(tmp_path, filter_args):
 
     assert result.exit_code == 2
     assert "all three options together" in result.output
+
+
+@pytest.mark.parametrize("bad_dim", ["z1", "=1", "z=", "z=z1"])
+def test_view_invalid_dim_rejected(tmp_path, bad_dim):
+    target = tmp_path / "dummy.parquet"
+    target.write_text("x")
+
+    result = CliRunner().invoke(
+        cli_module.cli,
+        ["view", str(target), "--no-browser", "--dim", bad_dim],
+        catch_exceptions=False,
+    )
+
+    assert result.exit_code == 2
+    assert "Error:" in result.output
+
+
+@pytest.mark.parametrize("cmd", ["view", "launch"])
+@pytest.mark.parametrize("bad_port", ["-1", "99999"])
+def test_invalid_port_rejected(tmp_path, cmd, bad_port):
+    args = [cmd]
+    if cmd == "view":
+        target = tmp_path / "dummy.parquet"
+        target.write_text("x")
+        args.append(str(target))
+    args.extend(["--no-browser", "--port", bad_port])
+
+    result = CliRunner().invoke(cli_module.cli, args, catch_exceptions=False)
+
+    assert result.exit_code == 2
+    assert "Error:" in result.output
+
+
+@pytest.mark.parametrize("cmd_args", [["build-viewer-html"], ["schema", "--no-widgets"]])
+def test_readonly_output_prints_clean_permission_error(monkeypatch, tmp_path, cmd_args):
+    def _deny(*args, **kwargs):
+        raise PermissionError("denied")
+
+    if cmd_args[0] == "build-viewer-html":
+        monkeypatch.setattr(cli_module, "api_build_viewer", _deny)
+    else:
+        monkeypatch.setattr("pathlib.Path.write_text", _deny)
+
+    result = CliRunner().invoke(
+        cli_module.cli,
+        [*cmd_args, "-o", str(tmp_path / "out.html")],
+        catch_exceptions=False,
+    )
+
+    assert result.exit_code == 1
+    assert "Error: Cannot write to" in result.output

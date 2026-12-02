@@ -11,7 +11,7 @@ from pixel_patrol_base.api import (
     build_viewer as api_build_viewer,
 )
 
-from pixel_patrol_base.exceptions import PixelPatrolUserError, UserValueError
+from pixel_patrol_base.exceptions import PixelPatrolUserError, UserPermissionError, UserValueError
 from pixel_patrol_base.launch_server import serve_launch
 from pixel_patrol_base.process_args import PROCESS_ARGS
 
@@ -134,7 +134,7 @@ def process(base_directory: Path, output: Path, loader: str | None, paths: tuple
 
 
 @cli.command()
-@click.option('--port', type=int, default=8051, show_default=True,
+@click.option('--port', type=click.IntRange(0, 65535), default=8051, show_default=True,
               help='Port number for the report manager server.')
 @click.option('--no-browser', is_flag=True, default=False,
               help='Do not open the browser automatically.')
@@ -175,7 +175,7 @@ def _filter_options(fn):
 @cli.command()
 @click.argument('parquet_file',
                 type=click.Path(exists=True, file_okay=True, dir_okay=False, readable=True, path_type=Path))
-@click.option('--port', type=int, default=8052, show_default=True,
+@click.option('--port', type=click.IntRange(0, 65535), default=8052, show_default=True,
               help='Port for the local viewer server.')
 @click.option('--no-browser', is_flag=True, default=False,
               help='Do not open the browser automatically.')
@@ -235,7 +235,10 @@ def build_viewer_html(output: Path, offline: bool):
     Otherwise, writes a GitHub Pages-style site folder; the viewer (index.html + assets +
     extensions) is in OUTPUT/viewer/.
     """
-    api_build_viewer(output, offline=offline)
+    try:
+        api_build_viewer(output, offline=offline)
+    except PermissionError as e:
+        raise UserPermissionError(f"Cannot write to '{output}': permission denied.") from e
 
 
 @cli.command("list")
@@ -291,8 +294,11 @@ def schema(output: Path, print_: bool, no_widgets: bool, fmt: str):
     if print_:
         click.echo(text)
     else:
-        output.parent.mkdir(parents=True, exist_ok=True)
-        output.write_text(text)
+        try:
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_text(text)
+        except PermissionError as e:
+            raise UserPermissionError(f"Cannot write to '{output}': permission denied.") from e
         click.echo(f"Wrote schema {fmt} to '{output}'.")
 
 
@@ -303,13 +309,16 @@ def _parse_slice_size(items: tuple) -> dict:
         if "=" not in item:
             raise click.BadParameter(f"Expected format DIM=SIZE (e.g. Z=1), got: {item!r}")
         k, v = item.split("=", 1)
+        k = k.strip()
+        if not k:
+            raise click.BadParameter(f"Expected format DIM=SIZE (e.g. Z=1), got: {item!r}")
         try:
             sz = int(v.strip())
         except ValueError:
             raise click.BadParameter(f"Size must be an integer, got: {v!r}")
         if sz != -1 and sz < 1:
-            raise click.BadParameter(f"Size for '{k.strip()}' must be -1 or a positive integer, got: {sz}")
-        result[k.strip()] = sz
+            raise click.BadParameter(f"Size for '{k}' must be -1 or a positive integer, got: {sz}")
+        result[k] = sz
     return result
 
 
@@ -322,6 +331,8 @@ def _parse_dims(dims: tuple) -> dict:
             raise click.BadParameter(f"Expected format key=value (e.g. z=1), got: {s!r}")
         k, v = s.split("=", 1)
         k, v = k.strip(), v.strip()
+        if not k or not v:
+            raise click.BadParameter(f"Expected format key=value (e.g. z=1), got: {s!r}")
         if v.startswith(k):
             raise click.BadParameter(f"Use {k}=<value> (e.g. {k}=1), not {k}={v}")
         result[k] = v
