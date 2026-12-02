@@ -3,6 +3,8 @@ from typing import Union, List
 import os
 import logging
 
+from pixel_patrol_base.exceptions import UserPermissionError, UserValueError
+
 logger = logging.getLogger(__name__)
 
 def is_subpath(path_a: Union[str, Path], path_b: Union[str, Path]) -> bool:
@@ -109,8 +111,11 @@ def resolve_parquet_output_path(path: Union[str, Path]) -> Path:
         p = p.with_suffix(".parquet")
         logger.warning("Output path has no .parquet extension; using: '%s'", p)
     if any(c in str(p) for c in "[*?"):
-        raise ValueError(f"Output path must not contain '[', '*' or '?': {p}")
-    p.parent.mkdir(parents=True, exist_ok=True)
+        raise UserValueError(f"Output path must not contain '[', '*' or '?': {p}")
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+    except PermissionError as e:
+        raise UserPermissionError(f"Output directory is not writable: {p.parent}") from e
     if not os.access(p.parent, os.W_OK):
-        raise PermissionError(f"Output directory is not writable: {p.parent}")
+        raise UserPermissionError(f"Output directory is not writable: {p.parent}")
     return p

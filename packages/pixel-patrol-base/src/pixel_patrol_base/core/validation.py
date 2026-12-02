@@ -4,6 +4,8 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Union, Optional, Tuple, Set
 
+from pixel_patrol_base.exceptions import UserFileNotFoundError, UserValueError
+
 logger = logging.getLogger(__name__)
 
 
@@ -12,8 +14,7 @@ def validate_project_name(name: str):
         logger.error(f"Project name '{name}' is not a string type.")
         raise TypeError("Project name must be a string.")
     if not name or not name.strip():
-        logger.error("Project name cannot be empty or just whitespace.")
-        raise ValueError("Project name cannot be empty or just whitespace.")
+        raise UserValueError("Project name cannot be empty or just whitespace.")
 
 
 def _is_valid_directory(path_to_check: Path) -> Tuple[bool, Optional[str]]:
@@ -33,11 +34,9 @@ def resolve_and_validate_base_dir(path_to_validate: Union[str, Path]) -> Path:
 
     if not is_valid:
         if reason == "not found":
-            logger.error(f"Project base directory not found: {resolved_path}.")
-            raise FileNotFoundError(f"Project base directory not found: {resolved_path}")
+            raise UserFileNotFoundError(f"Project base directory not found: {resolved_path}")
         elif reason == "not a directory":
-            logger.error(f"Project base directory is not a directory: {resolved_path}.")
-            raise ValueError(f"Project base directory is not a directory: {resolved_path}")
+            raise UserValueError(f"Project base directory is not a directory: {resolved_path}")
     return resolved_path
 
 

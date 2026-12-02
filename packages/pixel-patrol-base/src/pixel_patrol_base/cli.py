@@ -11,7 +11,7 @@ from pixel_patrol_base.api import (
     build_viewer as api_build_viewer,
 )
 
-from pixel_patrol_base.exceptions import PixelPatrolUserError
+from pixel_patrol_base.exceptions import PixelPatrolUserError, UserValueError
 from pixel_patrol_base.launch_server import serve_launch
 from pixel_patrol_base.process_args import PROCESS_ARGS
 
@@ -81,6 +81,8 @@ def process(base_directory: Path, output: Path, loader: str | None, paths: tuple
     \b
       pixel-patrol process path/to/images/ -o results.parquet --loader bioio --view
     """
+    parsed_slice_size = _parse_slice_size(slice_size) if slice_size else None
+
     base_directory = base_directory.resolve()
 
     if name is None:
@@ -102,7 +104,7 @@ def process(base_directory: Path, output: Path, loader: str | None, paths: tuple
         processors_excluded=set(processors_exclude) if processors_exclude else None,
         mb_per_worker=mb_per_worker,
         max_images_per_task=max_images_per_task,
-        slice_size=_parse_slice_size(slice_size) if slice_size else None,
+        slice_size=parsed_slice_size,
         rows_per_part=rows_per_part,
         flavor=flavor or None,
         description=description or None,
@@ -113,7 +115,11 @@ def process(base_directory: Path, output: Path, loader: str | None, paths: tuple
 
     if scheduler:
         click.echo(f"Connecting to Dask scheduler at '{scheduler}'...")
-        with Client(scheduler) as _client:
+        try:
+            client = Client(scheduler)
+        except (ValueError, OSError, TimeoutError) as e:
+            raise UserValueError(f"Could not connect to Dask scheduler '{scheduler}': {e}") from e
+        with client:
             process_files(my_project, **_process_kwargs)
     else:
         process_files(my_project, max_workers=max_workers, **_process_kwargs)
@@ -298,9 +304,12 @@ def _parse_slice_size(items: tuple) -> dict:
             raise click.BadParameter(f"Expected format DIM=SIZE (e.g. Z=1), got: {item!r}")
         k, v = item.split("=", 1)
         try:
-            result[k.strip()] = int(v.strip())
+            sz = int(v.strip())
         except ValueError:
             raise click.BadParameter(f"Size must be an integer, got: {v!r}")
+        if sz != -1 and sz < 1:
+            raise click.BadParameter(f"Size for '{k.strip()}' must be -1 or a positive integer, got: {sz}")
+        result[k.strip()] = sz
     return result
 
 

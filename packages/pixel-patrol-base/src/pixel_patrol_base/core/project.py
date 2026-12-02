@@ -10,6 +10,7 @@ import polars as pl
 from pixel_patrol_base.core import processing, validation
 from pixel_patrol_base.core.contracts import PixelPatrolLoader
 from pixel_patrol_base.core.processing_config import ProcessingConfig
+from pixel_patrol_base.exceptions import UserValueError
 from pixel_patrol_base.plugin_registry import discover_loader, discover_processor_plugins
 from pixel_patrol_base.utils.path_utils import process_new_paths_for_redundancy, resolve_parquet_output_path
 from pixel_patrol_base.io.parquet_io import save_parquet
@@ -62,7 +63,7 @@ class Project:
                                       for p in paths_to_add_raw]
         invalid = [f"'{p}'" for p, v in zip(paths_to_add_raw, validated_paths_to_process) if v is None]
         if invalid:
-            raise ValueError(f"Invalid path(s), not a folder inside '{self.base_dir}': {', '.join(invalid)}")
+            raise UserValueError(f"Invalid path(s), not a folder inside '{self.base_dir}': {', '.join(invalid)}")
 
         if not validated_paths_to_process:
             logger.info(f"Project Core: No paths provided to add to project '{self.name}'. No change.")
@@ -99,7 +100,7 @@ class Project:
 
         if resolved_p_to_delete is None:
             logger.error(f"Project Core: Invalid or inaccessible path '{path}' provided for deletion. Cannot proceed.")
-            raise ValueError(f"Cannot delete path: '{path}' is invalid, inaccessible, or outside the project base.")
+            raise UserValueError(f"Cannot delete path: '{path}' is invalid, inaccessible, or outside the project base.")
 
         if len(self.paths) == 1 and self.paths[0] == resolved_p_to_delete:
             self.paths = [self.base_dir]
@@ -383,8 +384,8 @@ def _filter_processors(processors: list, config: "ProcessingConfig") -> list:
     """Apply config.processors_included/excluded; included takes precedence over excluded."""
     unknown = (config.processors_included | config.processors_excluded) - {p.NAME for p in processors}
     if unknown:
-        raise ValueError(f"Unknown processor(s): {', '.join(sorted(unknown))}. "
-                         f"Available: {', '.join(sorted(p.NAME for p in processors))}.")
+        raise UserValueError(f"Unknown processor(s): {', '.join(sorted(unknown))}. "
+                             f"Available: {', '.join(sorted(p.NAME for p in processors))}.")
     if config.processors_included:
         return [p for p in processors if p.NAME in config.processors_included]
     return [p for p in processors if p.NAME not in config.processors_excluded]
