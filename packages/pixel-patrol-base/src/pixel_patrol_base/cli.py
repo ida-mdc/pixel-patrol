@@ -11,20 +11,24 @@ from pixel_patrol_base.api import (
     build_viewer as api_build_viewer,
 )
 
+from pixel_patrol_base.exceptions import PixelPatrolUserError
 from pixel_patrol_base.launch_server import serve_launch
 from pixel_patrol_base.process_args import PROCESS_ARGS
 
 
-class _Cli(click.Group):
+class ClickGroupWithStackTraceOutputHidden(click.Group):
+    """Click group that prints expected user errors cleanly without a traceback.
+
+    Unexpected exceptions propagate normally so real bugs keep their full stack traces.
+    """
+
     def invoke(self, ctx):
         try:
             return super().invoke(ctx)
-        except (click.ClickException, click.Abort, SystemExit):
-            raise
         except KeyboardInterrupt:
             click.echo("\nCancelled.", err=True)
             raise SystemExit(1)
-        except Exception as e:
+        except PixelPatrolUserError as e:
             click.echo(f"Error: {e}", err=True)
             raise SystemExit(1)
 
@@ -41,7 +45,7 @@ def _process_options(command):
     return command
 
 
-@click.group(cls=_Cli)
+@click.group(cls=ClickGroupWithStackTraceOutputHidden)
 @click.version_option(package_name="pixel-patrol-base")
 def cli():
     """
