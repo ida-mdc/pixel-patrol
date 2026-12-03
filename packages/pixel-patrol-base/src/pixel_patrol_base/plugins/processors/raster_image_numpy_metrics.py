@@ -37,7 +37,8 @@ def laplacian_variance(arr: np.ndarray, cache: Optional[Dict] = None) -> np.ndar
     lap = (arr_f[..., 1:-1, :-2] + arr_f[..., 1:-1, 2:] +
            arr_f[..., :-2, 1:-1] + arr_f[..., 2:, 1:-1] -
            4.0 * arr_f[..., 1:-1, 1:-1])
-    return np.nanvar(lap, axis=(-2, -1))
+    var_fn = np.nanvar if np.issubdtype(arr.dtype, np.floating) else np.var
+    return var_fn(lap, axis=(-2, -1))
 
 
 def spectral_slope(arr: np.ndarray, cache: Optional[Dict] = None) -> np.ndarray:
