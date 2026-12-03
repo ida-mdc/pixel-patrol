@@ -13,6 +13,7 @@ import { buildGroupLabels } from './group-labels.js';
 import { scopeBadgeHtml, setScopeBadge, syncPinnedScopeBadge } from './scopes.js';
 import { openInspector } from './point-inspector.js';
 import { drawThumbnailRGBA, SPRITE } from './exhibit.js';
+import { isSegmentationCompatible } from './plugin-visibility.js';
 
 /**
  * Build a plugin context object.
@@ -296,7 +297,8 @@ export async function renderAll(plugins, conn, schema, state, totalRows) {
   container.innerHTML = '';
 
   const candidates = plugins.filter(p => {
-    try { return p.requires(schema) && !state.hiddenWidgets.has(p.id); }
+    try { return p.requires(schema) && !state.hiddenWidgets.has(p.id)
+      && isSegmentationCompatible(p, state.segmentationType); }
     catch { return false; }
   });
 

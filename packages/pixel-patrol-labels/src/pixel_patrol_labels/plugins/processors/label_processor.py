@@ -88,7 +88,6 @@ def numpy_label_compute(arr: np.ndarray) -> Dict[str, Any]:
 
 class LabelProcessor:
     NAME        = "label-basic"
-    # DEFAULT_ENABLED = False # temp_
     DESCRIPTION = "Computes basic label counts and size statistics for integer label masks."
     CHUNK_KIND  = ChunkKind.LEAF
     INPUT       = RecordSpec(axes=set(), kinds={"label"})

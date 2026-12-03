@@ -4,6 +4,7 @@ import { getPaletteNames } from './colors.js';
 import { orderedGroupNames, groupPlugins } from './plugin-groups.js';
 import { formatFrozenSidebarHtml } from './export-snapshot.js';
 import { escapeHtml } from './plot-utils.js';
+import { isSegmentationCompatible } from './plugin-visibility.js';
 
 /**
  * Wire up all sidebar controls for a loaded schema.
@@ -109,6 +110,9 @@ export function initControls(schema, totalRows, plugins, onExport, canParquet, o
     };
     state.dimensions       = readDimensions(schema.dimensionInfo);
     state.showSignificance = el('show-significance-cb')?.checked ?? false;
+    state.segmentationType = document.querySelector(
+      'input[name="segmentation-type"]:checked'
+    )?.value ?? 'all';
     applyWidgetToggles(plugins, schema);
     emit('query');
   };
@@ -222,23 +226,80 @@ function buildWidgetToggles(plugins, schema) {
   const orderedGroups = orderedGroupNames(applicable);
 
   container.innerHTML = orderedGroups.map(g => {
+    const showSegmentationSelector =
+      g === 'Labels' &&
+      grouped.get(g).some(p => p.segmentationTypes?.length);
+
+    const segmentationSelector = showSegmentationSelector ? `
+      <div class="btn-group btn-group-sm w-100 mb-2"
+          role="group" aria-label="Segmentation type">
+        ${['all', 'semantic', 'instance'].map(type => `
+          <input type="radio" class="btn-check"
+                name="segmentation-type"
+                id="segmentation-${type}"
+                value="${type}"
+                ${state.segmentationType === type ? 'checked' : ''}>
+          <label class="btn btn-outline-secondary"
+                for="segmentation-${type}">
+            ${type.charAt(0).toUpperCase() + type.slice(1)}
+          </label>
+        `).join('')}
+      </div>
+    ` : '';
+
     const rows = grouped.get(g).map(p => `
       <div class="form-check">
         <input class="form-check-input" type="checkbox" id="wt-${p.id}"
-               ${state.hiddenWidgets.has(p.id) ? '' : 'checked'}>
+              ${state.hiddenWidgets.has(p.id) ? '' : 'checked'}>
         <label class="form-check-label small" for="wt-${p.id}">${p.label}</label>
       </div>
     `).join('');
+
     return `
       <div class="mt-2 mb-1 small text-uppercase text-muted fw-bold">${g}</div>
+      ${segmentationSelector}
       ${rows}
     `;
   }).join('');
 
+    container.querySelectorAll('input[name="segmentation-type"]')
+    .forEach(radio => {
+      radio.addEventListener('change', () => {
+        updateSegmentationToggles(applicable, radio.value);
+      });
+    });
+
+  updateSegmentationToggles(applicable, state.segmentationType);
+
   // No onchange handler - changes are applied only when the Apply button is clicked.
 }
 
-/** Read current checkbox values into state.hiddenWidgets. */
+/**
+ * Update widget checkboxes according to the selected segmentation type.
+ * Preserve manual checkbox selections when widgets become incompatible.
+ */
+function updateSegmentationToggles(plugins, segmentationType) {
+  for (const p of plugins) {
+    const cb = el(`wt-${p.id}`);
+    if (!cb) continue;
+
+    const compatible = isSegmentationCompatible(p, segmentationType);
+
+    if (!compatible && !cb.disabled) {
+      cb.dataset.previousChecked = String(cb.checked);
+      cb.checked = false;
+      cb.disabled = true;
+    } else if (compatible && cb.disabled) {
+      cb.checked = cb.dataset.previousChecked === 'true';
+      cb.disabled = false;
+      delete cb.dataset.previousChecked;
+    }
+  }
+}
+
+/** Read current checkbox values into state.hiddenWidgets,
+ * preserving selections for segmentation-incompatible widgets.
+ */
 function applyWidgetToggles(plugins, schema) {
   const applicable = plugins.filter(p => {
     try { return p.requires(schema); } catch { return false; }
@@ -246,8 +307,13 @@ function applyWidgetToggles(plugins, schema) {
   for (const p of applicable) {
     const cb = document.getElementById(`wt-${p.id}`);
     if (!cb) continue;
-    if (cb.checked) state.hiddenWidgets.delete(p.id);
-    else            state.hiddenWidgets.add(p.id);
+
+    const checked = cb.dataset.previousChecked !== undefined
+      ? cb.dataset.previousChecked === 'true'
+      : cb.checked;
+
+    if (checked) state.hiddenWidgets.delete(p.id);
+    else         state.hiddenWidgets.add(p.id);
   }
 }
 

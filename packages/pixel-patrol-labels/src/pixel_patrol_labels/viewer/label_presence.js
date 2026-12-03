@@ -234,15 +234,11 @@ async function renderPresence(
 
 export default {
   id: 'label-presence',
-
   label: 'Label Presence',
-
   shortLabel: 'Label Presence',
-
   group: 'Labels',
-
+  segmentationTypes: ['semantic'],
   scope: 'image',
-
   required_inputs: [
     'label_ids',
   ],

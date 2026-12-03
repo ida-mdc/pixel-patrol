@@ -22,6 +22,7 @@ export const state = {
   showInfo:          true,
   /** Offline snapshot bundle: sidebar is read-only and URL sync is disabled */
   sidebarLocked:    false,
+  segmentationType: 'all',
 };
 
 const listeners = {};
@@ -54,5 +55,6 @@ export function resetState(defaultGroupCol) {
   state.showInfo          = true;
   state.openedWidgets    = new Set();
   state.hiddenWidgets    = new Set();
+  state.segmentationType = 'all';
   emit('query');
 }

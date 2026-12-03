@@ -251,15 +251,11 @@ return ctx.plot.append(
 
 export default {
 id: 'label-area-composition',
-
 label: 'Label Area Composition',
-
 shortLabel: 'Label Composition',
-
 group: 'Labels',
-
+segmentationTypes: ['semantic'],
 scope: 'image',
-
 required_inputs: [
     'label_ids',
     'label_areas',

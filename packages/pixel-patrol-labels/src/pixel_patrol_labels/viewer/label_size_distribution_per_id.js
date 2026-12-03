@@ -272,15 +272,11 @@ function buildControls(container) {
 
 export default {
   id: 'label-size-distribution-per-id',
-
   label: 'Label Size Distribution per ID',
-
   shortLabel: 'Label Sizes per ID',
-
   group: 'Labels',
-
+  segmentationTypes: ['semantic'],
   scope: 'image',
-
   required_inputs: [
     'label_ids',
     'label_areas',

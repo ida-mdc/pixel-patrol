@@ -218,6 +218,7 @@ export default {
   label: 'Label Count Distribution',
   shortLabel: 'Label Count',
   group: 'Labels',
+  segmentationTypes: ['semantic', 'instance'],
   scope: 'image',
 
   required_inputs: ['label_count', 'label_ids'],
@@ -343,8 +344,5 @@ export default {
     } finally {
       selector.setDisabled(false);
     }
-
-    // Initial rendering with all label IDs included.
-    await draw();
   },
 };

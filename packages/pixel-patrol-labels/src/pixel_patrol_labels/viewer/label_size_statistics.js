@@ -393,17 +393,12 @@ async function renderStatistics(container, ctx, excludedIds = []) {
 
 export default {
   id: 'label-size-statistics',
-
   label: 'Label Size Statistics',
-
   shortLabel: 'Label Statistics',
-
   group: 'Labels',
-
+  segmentationTypes: ['semantic', 'instance'],
   scope: 'image',
-
   multiPlot: true,
-
   required_inputs: [
     ...METRICS.map(metric => metric.col),
     'label_ids',

@@ -297,6 +297,7 @@ export default {
   label: 'Global Label Size Distribution',
   shortLabel: 'Label Sizes',
   group: 'Labels',
+  segmentationTypes: ['semantic', 'instance'],
   scope: 'image',
 
   required_inputs: ['label_areas', 'label_ids'],
