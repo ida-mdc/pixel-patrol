@@ -8,6 +8,9 @@ on:
     branches:
       - '**'
 
+permissions:
+  contents: read
+
 # Cancel stale PR runs on new pushes so they don't clog the macOS runner queue;
 # never cancel pushes to main.
 concurrency:
