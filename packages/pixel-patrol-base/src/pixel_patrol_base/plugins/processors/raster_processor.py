@@ -228,8 +228,10 @@ def numpy_compute(spec: RasterMetricSpec, arr: np.ndarray, ctx: MetricContext):
     """
     with np.errstate(invalid='ignore'):
         match spec.name:
-            case MetricNames.MIN_INTENSITY:      return float("nan") if ctx.all_nan else float(np.nanmin(arr))
-            case MetricNames.MAX_INTENSITY:      return float("nan") if ctx.all_nan else float(np.nanmax(arr))
+            case MetricNames.MIN_INTENSITY:
+                return float("nan") if ctx.all_nan else (ctx.s_min if ctx.finite is None else float(np.nanmin(arr)))
+            case MetricNames.MAX_INTENSITY:
+                return float("nan") if ctx.all_nan else (ctx.s_max if ctx.finite is None else float(np.nanmax(arr)))
             case MetricNames.MEAN_INTENSITY:
                 vals = arr if ctx.finite is None else ctx.finite
                 return float("nan") if ctx.all_nan or vals.size == 0 else float(np.nanmean(vals, dtype=np.float64))
@@ -245,7 +247,8 @@ def numpy_compute(spec: RasterMetricSpec, arr: np.ndarray, ctx: MetricContext):
                 if is_float and is_narrow_float and max_absolute_value > np.sqrt(np.finfo(vals.dtype).max) / 2:
                     vals = vals.astype(np.float64)
                 return float(np.nanstd(vals, dtype=np.float64))
-            case MetricNames.FINITE_PIXEL_COUNT: return int(np.sum(np.isfinite(arr)))
+            case MetricNames.FINITE_PIXEL_COUNT:
+                return len(ctx.finite) if ctx.finite is not None else arr.size - ctx.nan_count
             case MetricNames.HISTOGRAM_MIN:      return float(_hist_bounds(arr, ctx.s_min, ctx.s_max)[0])
             case MetricNames.HISTOGRAM_MAX:      return float(_hist_bounds(arr, ctx.s_min, ctx.s_max)[1])
             case MetricNames.HISTOGRAM_NAN_COUNT: return ctx.nan_count
