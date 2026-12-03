@@ -14,7 +14,7 @@ from pixel_patrol_base.core.processing_config import ProcessingConfig
 from pixel_patrol_base.core.record import record_from
 from pixel_patrol_base.plugins.processors.raster_processor import BasicMetricsProcessor, HistogramProcessor
 from pixel_patrol_base.plugins.processors.thumbnail_processor import ThumbnailProcessor
-from _processing_mocks import MockMemoryProcessor
+from _processing_mocks import MockLeafProcessor, MockMemoryProcessor
 
 PROCESSORS = [BasicMetricsProcessor(), HistogramProcessor(), ThumbnailProcessor()]
 
@@ -94,3 +94,54 @@ def test_one_processor_raising_leaves_the_others_output_intact(monkeypatch):
     assert obs_rows[0]["num_pixels"] == 4096
     assert "histogram_min" in obs_rows[0]
     assert "min_intensity" not in obs_rows[0]
+
+
+def test_downstream_processor_receives_upstream_features():
+    seen = {}
+
+    class Upstream(MockLeafProcessor):
+        def run_chunk(self, record):
+            return {"upstream_val": 42}
+
+    class Downstream(MockLeafProcessor):
+        REQUIRED_PROCESSORS = ("up",)
+
+        def run_chunk(self, record):
+            seen.update(record.features)
+            record.features["upstream_val"] = -1  # mutating copy must not alter leaf_row
+            return {"downstream_val": seen["upstream_val"] * 2}
+
+    record = _real_record(shape=(8, 8), dim_order="YX")
+    procs = [Upstream("up", {"upstream_val": int}), Downstream("down", {"downstream_val": int})]
+    result = _run_record(record, record.data, (0, 0), 0, None, procs, ProcessingConfig(), "/data/x.tif")
+
+    assert seen["upstream_val"] == 42
+    assert result.leaf_rows[0]["upstream_val"] == 42
+    assert result.leaf_rows[0]["downstream_val"] == 84
+    assert result.warnings == {}
+
+
+@pytest.mark.parametrize("up_fn", [
+    _raise,
+    lambda self, record: {},
+], ids=["upstream_raises", "upstream_empty"])
+def test_downstream_skipped_when_upstream_produces_no_output(up_fn):
+    called = []
+
+    class Upstream(MockLeafProcessor):
+        run_chunk = up_fn
+
+    class Downstream(MockLeafProcessor):
+        REQUIRED_PROCESSORS = ("up",)
+
+        def run_chunk(self, record):
+            called.append(True)
+            return {"downstream_val": 1}
+
+    record = _real_record(shape=(2, 8, 8), dim_order="ZYX")  # 2 leaf blocks (Z=0, Z=1)
+    procs = [Upstream("up", {"upstream_val": int}), Downstream("down", {"downstream_val": int})]
+    result = _run_record(record, record.data, (0, 0, 0), 0, None, procs, ProcessingConfig(), "/data/x.tif")
+
+    assert not called
+    assert result.warnings == {"Processor 'down' skipped: dependency 'up' produced no output": 2}
+

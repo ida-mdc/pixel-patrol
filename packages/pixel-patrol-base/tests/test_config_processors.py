@@ -114,10 +114,14 @@ class TestProcessorDependencies:
             resolve_processor_dependencies(procs)
         assert not isinstance(exc_info.value, UserValueError)
 
-    def test_cross_chunk_kind_raises_value_error(self):
-        a = _proc("a", chunk_kind=ChunkKind.MEMORY)
-        b = _proc("b", requires=("a",), chunk_kind=ChunkKind.LEAF)
-        with pytest.raises(ValueError, match="must share CHUNK_KIND"):
+    @pytest.mark.parametrize("dep_kind,proc_kind", [
+        (ChunkKind.MEMORY, ChunkKind.LEAF),
+        (ChunkKind.MEMORY, ChunkKind.MEMORY),
+    ], ids=["memory_to_leaf", "memory_to_memory"])
+    def test_non_leaf_dependency_raises_value_error(self, dep_kind, proc_kind):
+        a = _proc("a", chunk_kind=dep_kind)
+        b = _proc("b", requires=("a",), chunk_kind=proc_kind)
+        with pytest.raises(ValueError, match="only supported for LEAF processors"):
             resolve_processor_dependencies([a, b])
 
     @pytest.mark.parametrize("dep_in,proc_in,match", [
