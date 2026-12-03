@@ -8,72 +8,143 @@ on:
     branches:
       - '**'
 
+# Cancel stale PR runs on new pushes so they don't clog the macOS runner queue;
+# never cancel pushes to main.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
-  discover-packages:
-    name: Discover Python Packages
+  build-viewer:
+    name: Build JS Viewer
     runs-on: ubuntu-latest
-    outputs:
-      packages: ${{ steps.find.outputs.packages }}
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
 
-      - name: Find packages with tests
-        id: find
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: viewer/package-lock.json
+
+      - name: Build JS viewer
+        working-directory: viewer
         run: |
-          shopt -s nullglob
-          # Space-separated packages to skip on purpose, with a comment per entry
-          EXCLUDE=""
-          names=()
-          for tests_dir in packages/*/tests; do
-            pkg=$(basename "$(dirname "$tests_dir")")
-            [[ " $EXCLUDE " == *" $pkg "* ]] || names+=("$pkg")
-          done
-          echo "packages=$(jq -nc '$ARGS.positional' --args "${names[@]}")" | tee -a "$GITHUB_OUTPUT"
+          npm ci
+          npm run build
+
+      - name: Upload built viewer
+        uses: actions/upload-artifact@v4
+        with:
+          name: viewer-dist
+          path: viewer/dist
+          retention-days: 1
+          if-no-files-found: error
 
   test-packages:
-    name: Test Python Packages
-    needs: discover-packages
+    name: Test Python Packages (${{ matrix.os }})
+    needs: build-viewer
     strategy:
+      fail-fast: false
       matrix:
         # If on main (push) OR PR targeting main -> test on 3 OSes, else only ubuntu
         os: ${{ fromJson( (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main')) && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest"]' ) }}
-        package: ${{ fromJson(needs.discover-packages.outputs.packages) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
-    defaults:
-      run:
-        working-directory: packages/${{ matrix.package }}
     steps:
       - uses: actions/checkout@v4
+
+      - name: Download built viewer
+        uses: actions/download-artifact@v4
+        with:
+          name: viewer-dist
+          path: viewer/dist
+
+      - name: Sync viewer into pixel-patrol-base
+        shell: bash
+        run: |
+          rm -rf packages/pixel-patrol-base/src/pixel_patrol_base/viewer_dist
+          cp -r viewer/dist packages/pixel-patrol-base/src/pixel_patrol_base/viewer_dist
 
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
 
-      - name: Install uv and create venv
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v4
+
+      - name: Run package tests
+        shell: bash
         run: |
-          pip install uv
-          uv venv
+          set -euo pipefail
+          shopt -s nullglob
 
-      - name: Install package dependencies
-        run: uv pip install -e .
+          # Space-separated packages to skip on purpose, with a comment per entry
+          EXCLUDE=""
 
-      - name: Set up Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
+          tested=0
+          failed=()
+          summary="| Package | Status | Duration |\n|---|---|---|\n"
 
-      - name: Build JS viewer
-        working-directory: viewer
-        run: |
-          npm install
-          npm run build
+          for tests_dir in packages/*/tests; do
+            pkg=$(basename "$(dirname "$tests_dir")")
+            [[ " $EXCLUDE " == *" $pkg "* ]] && continue
+            tested=$((tested + 1))
 
-      - name: Check key package versions
-        run: |
-          echo "--- All installed packages (check bioio, zarr, imageio, dask versions) ---"
-          uv pip freeze
+            echo "::group::Test $pkg"
+            start_s=$SECONDS
+            pkg_root="$RUNNER_TEMP/pp-test-$pkg"
+            rm -rf "$pkg_root"
+            mkdir -p "$pkg_root/tmp" "$pkg_root/reports"
+            if command -v cygpath >/dev/null 2>&1; then
+              pkg_tmp=$(cygpath -w "$pkg_root/tmp")
+              pkg_reports=$(cygpath -w "$pkg_root/reports")
+            else
+              pkg_tmp="$pkg_root/tmp"
+              pkg_reports="$pkg_root/reports"
+            fi
 
-      - name: Run tests
-        run: uv run pytest -vv
+            set +e
+            (
+              set -euo pipefail
+              export TMPDIR="$pkg_tmp" TEMP="$pkg_tmp" TMP="$pkg_tmp"
+              export PIXEL_PATROL_REPORTS_DIR="$pkg_reports"
+              cd "packages/$pkg"
+              uv venv
+              uv pip install -e .
+              echo "--- Installed packages ($pkg) ---"
+              uv pip freeze
+              uv run pytest -vv
+            )
+            rc=$?
+            set -e
+            rm -rf "packages/$pkg/.venv" "$pkg_root" || true
+            elapsed=$((SECONDS - start_s))
+            echo "::endgroup::"
+
+            if (( rc == 0 )); then
+              summary+="| \`$pkg\` | Pass | ${elapsed}s |\n"
+            else
+              echo "::error::Tests failed for $pkg (exit code $rc)"
+              failed+=("$pkg")
+              summary+="| \`$pkg\` | Fail (exit $rc) | ${elapsed}s |\n"
+            fi
+          done
+
+          {
+            echo "### Python Tests (${{ matrix.os }})"
+            printf '%b' "$summary"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if (( tested == 0 )); then
+            echo "::error::No packages with tests were discovered under packages/*/tests"
+            exit 1
+          fi
+
+          if (( ${#failed[@]} > 0 )); then
+            echo "Failed packages: ${failed[*]}"
+            exit 1
+          fi
