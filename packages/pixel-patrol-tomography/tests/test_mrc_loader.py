@@ -28,19 +28,21 @@ def tilt_series_path(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def volume_path(tmp_path: Path) -> Path:
-    data = np.arange(4 * 8 * 6, dtype=np.int16).reshape(4, 8, 6) - 50
+    data = np.arange(5 * 8 * 6, dtype=np.int16).reshape(5, 8, 6) - 50
     return write_mrc(tmp_path / "volume.rec", data, voxel_size=10.0)
 
 
-def test_read_header_returns_tilt_axis_for_stacks(tilt_series_path: Path) -> None:
+def test_read_header_tilt_series(tilt_series_path: Path) -> None:
     info = MrcLoader().read_header(tilt_series_path)
     assert info.shape == (5, 8, 6), ("unexpected shape", info.shape)
     assert info.dtype == np.uint16, ("unexpected dtype", info.dtype)
     assert info.dim_order == "AYX", ("unexpected dim order", info.dim_order)
 
 
-def test_read_header_returns_z_for_volumes(volume_path: Path) -> None:
+def test_read_header_volume(volume_path: Path) -> None:
     info = MrcLoader().read_header(volume_path)
+    assert info.shape == (5, 8, 6), ("unexpected shape", info.shape)
+    assert info.dtype == np.int16, ("unexpected dtype", info.dtype)
     assert info.dim_order == "ZYX", ("unexpected dim order", info.dim_order)
 
 
