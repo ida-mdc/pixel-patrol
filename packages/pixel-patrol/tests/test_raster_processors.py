@@ -163,17 +163,24 @@ def test_nan_fraction(proc):
     assert row_int["nan_fraction"] == 0.0
 
 
-def test_quality_weighted_mean_fallback_uses_num_pixels():
-    """Without raster-basic, falls back to num_pixels weighting, not an unweighted mean."""
+@pytest.mark.parametrize("finite_counts,expected", [
+    (None, 1.2),           # absent -> falls back to num_pixels (not unweighted 2.0)
+    ((None, None), 1.2),   # explicit None -> falls back to num_pixels
+    ((100, 900), 2.8),     # finite_pixel_count takes precedence over num_pixels
+    ((0, 0), None),        # zero finite pixels -> does not fall back to num_pixels
+])
+def test_weighted_mean_agg(finite_counts, expected):
+    """Weights by finite_pixel_count when present; falls back to num_pixels when absent."""
     spec = RasterMetricSpec(name="laplacian_variance", data_type=np.float32,
                             aggregate_rows=_weighted_mean_agg)
     rows = [
         {"laplacian_variance": 1.0, "num_pixels": 900},
         {"laplacian_variance": 3.0, "num_pixels": 100},
     ]
-    result = _weighted_mean_agg(spec, rows)
-    assert result != pytest.approx(2.0)          # not the unweighted mean
-    assert result == pytest.approx(1.2)          # (1.0*900 + 3.0*100) / 1000
+    if finite_counts is not None:
+        for row, fc in zip(rows, finite_counts):
+            row[MetricNames.FINITE_PIXEL_COUNT] = fc
+    assert _weighted_mean_agg(spec, rows) == (None if expected is None else pytest.approx(expected))
 
 
 def test_nan_fraction_aggregated_across_chunks(proc):
