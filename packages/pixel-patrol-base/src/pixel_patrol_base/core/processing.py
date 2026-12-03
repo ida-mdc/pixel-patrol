@@ -168,6 +168,19 @@ def resolve_processor_dependencies(processors: List[Any]) -> List[Any]:
     return [by_name[name] for name in ordered_names]
 
 
+def filter_processors(processors: List[Any], config: ProcessingConfig) -> List[Any]:
+    """Apply config.processors_included/excluded and resolve REQUIRED_PROCESSORS order."""
+    unknown = (config.processors_included | config.processors_excluded) - {p.NAME for p in processors}
+    if unknown:
+        raise UserValueError(f"Unknown processor(s): {', '.join(sorted(unknown))}. "
+                             f"Available: {', '.join(sorted(p.NAME for p in processors))}.")
+    if config.processors_included:
+        selected = [p for p in processors if p.NAME in config.processors_included]
+    else:
+        selected = [p for p in processors if p.NAME not in config.processors_excluded]
+    return resolve_processor_dependencies(selected)
+
+
 # Fields that are PP-internal per-chunk values, not image-level metadata.
 # Excluded from image_meta so they don't overwrite PP-computed per-row fields.
 _IMAGE_META_SKIP = frozenset({"shape", "num_pixels"})
@@ -704,7 +717,9 @@ def _process_memory_chunk(
             row = proc.run_chunk(mem_record)
             timing[f"proc_{proc.NAME}"] = timing.get(f"proc_{proc.NAME}", 0.0) + (time.perf_counter() - _t)
         except Exception as exc:
-            logger.warning("worker: %s raised on memory chunk of %s: %s", proc.NAME, file_path, exc)
+            logger.debug("worker: %s raised on memory chunk of %s: %s", proc.NAME, file_path, exc)
+            msg = f"Processor '{proc.NAME}' failed on memory chunk ({type(exc).__name__}: {exc})"
+            chunk_warnings[msg] = chunk_warnings.get(msg, 0) + 1
             continue
         if row:
             _stamp_coordinates_to_row(row, dim_order, mem_origin, arr.shape)
@@ -741,7 +756,9 @@ def _process_memory_chunk(
                 row = proc.run_chunk(proc_record)
                 timing[f"proc_{proc.NAME}"] = timing.get(f"proc_{proc.NAME}", 0.0) + (time.perf_counter() - _t)
             except Exception as exc:
-                logger.warning("worker: %s raised on leaf of %s: %s", proc.NAME, file_path, exc)
+                logger.debug("worker: %s raised on leaf of %s: %s", proc.NAME, file_path, exc)
+                msg = f"Processor '{proc.NAME}' failed on leaf chunk ({type(exc).__name__}: {exc})"
+                chunk_warnings[msg] = chunk_warnings.get(msg, 0) + 1
                 continue
             if row:
                 leaf_row.update(row)
