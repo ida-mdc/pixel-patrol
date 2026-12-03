@@ -115,35 +115,37 @@ def _pixel_weighted_mean_agg(spec: RasterMetricSpec, rows: List[Dict]) -> Any:
 
 
 def _weighted_mean_agg(spec: RasterMetricSpec, rows: List[Dict]) -> Any:
-    """Get the mean for a metric for all provided rows (=images/chunks)
+    """Pixel-count-weighted mean of a metric across rows (images/chunks).
 
-    Should use the FINITE_PIXEL_COUNT. If not present (because the BasicMetricsProcessor didn't run), fall back to the
-    total count of pixels in the image/chunk.
+    Weights by FINITE_PIXEL_COUNT when present; falls back to num_pixels when
+    FINITE_PIXEL_COUNT is absent (e.g. when BasicMetricsProcessor didn't run).
     """
-    total_weight_finite = total_weight_pixel_count = 0.0
-    weighted_sum_pixel_count = weighted_sum_finite = 0.0
+    weighted_sum_finite = total_weight_finite = 0.0
+    weighted_sum_pixels = total_weight_pixels = 0.0
     for row in rows:
-        if spec.name not in row: continue
-        finite_pixel_count_present = MetricNames.FINITE_PIXEL_COUNT in row
-        # "or 0" so float(None) does not occur, just float(0) in that case
-        weight_finite = float(row.get(MetricNames.FINITE_PIXEL_COUNT, 0) or 0)
-        weight_pixel_count = float(row.get("num_pixels", 0) or 0)
-        metric_value = float(row[spec.name])
-        if not np.isfinite(metric_value):
+        raw_val = row.get(spec.name)
+        if raw_val is None:
             continue
-        if weight_finite > 0:
-            weighted_sum_finite += metric_value * weight_finite
-            total_weight_finite += weight_finite
-        elif finite_pixel_count_present and weight_finite == 0:
-            pass  # zero pixels with values -> fully masked -> no effect on mean
-        elif weight_pixel_count > 0:
-            weighted_sum_pixel_count += metric_value * weight_pixel_count
-            total_weight_pixel_count += weight_pixel_count
+        raw_finite = row.get(MetricNames.FINITE_PIXEL_COUNT)
+        if raw_finite is not None:
+            weight = float(raw_finite)
+            if weight > 0:
+                value = float(raw_val)
+                if np.isfinite(value):
+                    weighted_sum_finite += value * weight
+                    total_weight_finite += weight
+        else:
+            weight = float(row.get("num_pixels", 0) or 0)
+            if weight > 0:
+                value = float(raw_val)
+                if np.isfinite(value):
+                    weighted_sum_pixels += value * weight
+                    total_weight_pixels += weight
 
     if total_weight_finite > 0:
         return weighted_sum_finite / total_weight_finite
-    if total_weight_pixel_count > 0:
-        return weighted_sum_pixel_count / total_weight_pixel_count
+    if total_weight_pixels > 0:
+        return weighted_sum_pixels / total_weight_pixels
     return None
 
 
