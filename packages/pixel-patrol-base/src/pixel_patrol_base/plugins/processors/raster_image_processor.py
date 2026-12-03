@@ -20,6 +20,7 @@ from pixel_patrol_base.plugins.processors.raster_image_numpy_metrics import (
 )
 from pixel_patrol_base.plugins.processors.raster_processor import (
     MetricContext,
+    MetricNames,
     RasterMetricSpec,
     _is_all_nan,
     _weighted_mean_agg,
@@ -43,8 +44,16 @@ def numpy_image_compute(spec: RasterMetricSpec, arr: np.ndarray, ctx: MetricCont
         match spec.name:
             case "laplacian_variance":       return float(np.nanmean(laplacian_variance(arr, ctx.cache)))
             case "spectral_slope":           return float(np.nanmean(spectral_slope(arr, ctx.cache)))
-            case "dark_clipping_fraction":   return float(np.nanmean(dark_clipping_fraction(arr, _XY_AXES, ctx.cache)))
-            case "bright_clipping_fraction": return float(np.nanmean(bright_clipping_fraction(arr, _XY_AXES, ctx.cache)))
+            case "dark_clipping_fraction":
+                if (ctx.s_min is not None and np.issubdtype(arr.dtype, np.integer)
+                        and arr.dtype.itemsize <= 4 and ctx.s_min > np.iinfo(arr.dtype).min):
+                    return 0.0
+                return float(np.nanmean(dark_clipping_fraction(arr, _XY_AXES, ctx.cache)))
+            case "bright_clipping_fraction":
+                if (ctx.s_max is not None and np.issubdtype(arr.dtype, np.integer)
+                        and arr.dtype.itemsize <= 4 and ctx.s_max < np.iinfo(arr.dtype).max):
+                    return 0.0
+                return float(np.nanmean(bright_clipping_fraction(arr, _XY_AXES, ctx.cache)))
             case _:                          return None
 
 
@@ -69,7 +78,13 @@ class RasterImageProcessor:
         if y_ax != len(dim_order_out) - 2 or x_ax != len(dim_order_out) - 1:
             other = [i for i in range(chunk.ndim) if i not in (y_ax, x_ax)]
             chunk = chunk.transpose(other + [y_ax, x_ax])
-        ctx = MetricContext(all_nan=_is_all_nan(chunk))
+        features = record.features
+        nan_frac = features.get(MetricNames.NAN_FRACTION)
+        ctx = MetricContext(
+            s_min=features.get(MetricNames.MIN_INTENSITY),
+            s_max=features.get(MetricNames.MAX_INTENSITY),
+            all_nan=(chunk.size > 0 and nan_frac == 1.0) if nan_frac is not None else _is_all_nan(chunk),
+        )
         return {
             spec.name: val
             for spec in self.METRICS
