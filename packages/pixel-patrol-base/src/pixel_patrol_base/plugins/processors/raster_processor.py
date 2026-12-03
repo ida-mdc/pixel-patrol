@@ -44,7 +44,10 @@ class MetricContext:
         if chunk.size > 0 and nan_count == chunk.size:
             return cls(s_min=float("nan"), s_max=float("nan"), all_nan=True, nan_count=nan_count)
         try:
-            s_min, s_max = float(np.nanmin(chunk)), float(np.nanmax(chunk))
+            if nan_count == 0:
+                s_min, s_max = float(chunk.min()), float(chunk.max())
+            else:
+                s_min, s_max = float(np.nanmin(chunk)), float(np.nanmax(chunk))
         except (TypeError, ValueError):
             return None
         finite = None
@@ -269,7 +272,10 @@ def numpy_compute(spec: RasterMetricSpec, arr: np.ndarray, ctx: MetricContext):
                 return float("nan") if ctx.all_nan else (ctx.s_max if ctx.finite is None else float(np.nanmax(arr)))
             case MetricNames.MEAN_INTENSITY:
                 vals = arr if ctx.finite is None else ctx.finite
-                return float("nan") if ctx.all_nan or vals.size == 0 else float(np.nanmean(vals, dtype=np.float64))
+                if ctx.all_nan or vals.size == 0:
+                    return float("nan")
+                mean_fn = np.nanmean if (ctx.finite is None and ctx.nan_count > 0) else np.mean
+                return float(mean_fn(vals, dtype=np.float64))
             case MetricNames.STD_INTENSITY:
                 vals = arr if ctx.finite is None else ctx.finite
                 if ctx.all_nan or vals.size == 0:
@@ -281,7 +287,8 @@ def numpy_compute(spec: RasterMetricSpec, arr: np.ndarray, ctx: MetricContext):
                 # keep is_float first: np.finfo() can only be run on inexact dtypes like float
                 if is_float and is_narrow_float and max_absolute_value > np.sqrt(np.finfo(vals.dtype).max) / 2:
                     vals = vals.astype(np.float64)
-                return float(np.nanstd(vals, dtype=np.float64))
+                std_fn = np.nanstd if (ctx.finite is None and ctx.nan_count > 0) else np.std
+                return float(std_fn(vals, dtype=np.float64))
             case MetricNames.FINITE_PIXEL_COUNT:
                 return len(ctx.finite) if ctx.finite is not None else arr.size - ctx.nan_count
             case MetricNames.HISTOGRAM_MIN:      return float(_hist_bounds(arr, ctx.s_min, ctx.s_max)[0])
