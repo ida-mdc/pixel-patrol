@@ -115,33 +115,36 @@ def _pixel_weighted_mean_agg(spec: RasterMetricSpec, rows: List[Dict]) -> Any:
 
 
 def _weighted_mean_agg(spec: RasterMetricSpec, rows: List[Dict]) -> Any:
-    """Pixel-count weighted mean."""
-    weighted_sum = total_weight = 0.0
+    """Get the mean for a metric for all provided rows (=images/chunks)
+
+    Should use the FINITE_PIXEL_COUNT. If not present (because the BasicMetricsProcessor didn't run), fall back to the
+    total count of pixels in the image/chunk.
+    """
+    total_weight_finite = total_weight_pixel_count = 0.0
+    weighted_sum_pixel_count = weighted_sum_finite = 0.0
     for row in rows:
-        if spec.name not in row:
-            continue
-        weight = float(row.get(MetricNames.FINITE_PIXEL_COUNT, 0) or 0)
-        if weight <= 0:
-            continue
+        if spec.name not in row: continue
+        finite_pixel_count_present = MetricNames.FINITE_PIXEL_COUNT in row
+        # "or 0" so float(None) does not occur, just float(0) in that case
+        weight_finite = float(row.get(MetricNames.FINITE_PIXEL_COUNT, 0) or 0)
+        weight_pixel_count = float(row.get("num_pixels", 0) or 0)
         metric_value = float(row[spec.name])
-        if np.isfinite(metric_value):
-            weighted_sum += metric_value * weight
-            total_weight += weight
-    if total_weight > 0:
-        return weighted_sum / total_weight
-    # finite_pixel_count unavailable (raster-basic excluded); fall back to num_pixels weighting.
-    weighted_sum = total_weight = 0.0
-    for row in rows:
-        if spec.name not in row:
+        if not np.isfinite(metric_value):
             continue
-        weight = float(row.get("num_pixels", 0) or 0)
-        if weight <= 0:
-            continue
-        metric_value = float(row[spec.name])
-        if np.isfinite(metric_value):
-            weighted_sum += metric_value * weight
-            total_weight += weight
-    return (weighted_sum / total_weight) if total_weight > 0 else None
+        if weight_finite > 0:
+            weighted_sum_finite += metric_value * weight_finite
+            total_weight_finite += weight_finite
+        elif finite_pixel_count_present and weight_finite == 0:
+            pass  # zero pixels with values -> fully masked -> no effect on mean
+        elif weight_pixel_count > 0:
+            weighted_sum_pixel_count += metric_value * weight_pixel_count
+            total_weight_pixel_count += weight_pixel_count
+
+    if total_weight_finite > 0:
+        return weighted_sum_finite / total_weight_finite
+    if total_weight_pixel_count > 0:
+        return weighted_sum_pixel_count / total_weight_pixel_count
+    return None
 
 
 def _aggregate_histograms(rows: List[Dict]) -> Any:
