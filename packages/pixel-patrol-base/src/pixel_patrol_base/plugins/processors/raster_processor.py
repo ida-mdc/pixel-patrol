@@ -235,6 +235,8 @@ def _hist_bounds(arr: np.ndarray, s_min: float, s_max: float) -> Tuple[float, fl
 
 def _histogram_counts(arr: np.ndarray, s_min: float, s_max: float, ctx: Optional[MetricContext] = None) -> np.ndarray:
     B = HISTOGRAM_BINS
+    if arr.dtype == np.uint8 and B == 256 and s_min == 0.0 and s_max == 256.0:
+        return np.bincount(arr.ravel(), minlength=B).astype(np.int64, copy=False)
     h = np.zeros(B, dtype=np.int64)
     if ctx is not None and ctx.all_nan:
         return h
