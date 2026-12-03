@@ -115,22 +115,38 @@ def _pixel_weighted_mean_agg(spec: RasterMetricSpec, rows: List[Dict]) -> Any:
 
 
 def _weighted_mean_agg(spec: RasterMetricSpec, rows: List[Dict]) -> Any:
-    """Pixel-count weighted mean."""
-    num = den = 0.0
-    for r in rows:
-        if spec.name not in r:
+    """Pixel-count-weighted mean of a metric across rows (images/chunks).
+
+    Weights by FINITE_PIXEL_COUNT when present; falls back to num_pixels when
+    FINITE_PIXEL_COUNT is absent (e.g. when BasicMetricsProcessor didn't run).
+    """
+    weighted_sum_finite = total_weight_finite = 0.0
+    weighted_sum_pixels = total_weight_pixels = 0.0
+    for row in rows:
+        raw_val = row.get(spec.name)
+        if raw_val is None:
             continue
-        w = float(r.get(MetricNames.FINITE_PIXEL_COUNT, 0) or 0)
-        if w <= 0:
-            continue
-        v = float(r[spec.name])
-        if np.isfinite(v):
-            num += v * w
-            den += w
-    if den > 0:
-        return num / den
-    vals = [float(r[spec.name]) for r in rows if spec.name in r and np.isfinite(r[spec.name])]
-    return float(np.nanmean(vals)) if vals else None
+        raw_finite = row.get(MetricNames.FINITE_PIXEL_COUNT)
+        if raw_finite is not None:
+            weight = float(raw_finite)
+            if weight > 0:
+                value = float(raw_val)
+                if np.isfinite(value):
+                    weighted_sum_finite += value * weight
+                    total_weight_finite += weight
+        else:
+            weight = float(row.get("num_pixels", 0) or 0)
+            if weight > 0:
+                value = float(raw_val)
+                if np.isfinite(value):
+                    weighted_sum_pixels += value * weight
+                    total_weight_pixels += weight
+
+    if total_weight_finite > 0:
+        return weighted_sum_finite / total_weight_finite
+    if total_weight_pixels > 0:
+        return weighted_sum_pixels / total_weight_pixels
+    return None
 
 
 def _aggregate_histograms(rows: List[Dict]) -> Any:
