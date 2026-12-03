@@ -42,7 +42,7 @@ from dataclasses import dataclass, field, replace
 from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 from typing import (
-    Any, Callable, Dict, Generator, Iterator, List,
+    Any, Callable, Dict, Generator, Iterable, Iterator, List,
     NamedTuple, Optional, Tuple, Union, Set
 )
 
@@ -166,6 +166,57 @@ def resolve_processor_dependencies(processors: List[Any]) -> List[Any]:
         raise ValueError(f"Cyclic processor dependency detected: {cycle}") from exc
 
     return [by_name[name] for name in ordered_names]
+
+
+def _collect_related_processors(
+    initial_names: Set[str],
+    neighbors: Dict[str, Iterable[str]],
+) -> tuple[Set[str], Dict[str, Set[str]]]:
+    """Walk ``neighbors`` from ``initial_names``; return ``(all_reached, {added: {triggered_by}})``."""
+    reached = set(initial_names)
+    added_by: Dict[str, Set[str]] = {}
+    queue = list(initial_names)
+    while queue:
+        src = queue.pop()
+        for dst in neighbors.get(src, ()):
+            if dst not in reached:
+                reached.add(dst)
+                queue.append(dst)
+            if dst not in initial_names:
+                added_by.setdefault(dst, set()).add(src)
+    return reached, added_by
+
+
+def filter_processors(processors: List[Any], config: ProcessingConfig) -> List[Any]:
+    """Apply config.processors_included/excluded and resolve REQUIRED_PROCESSORS order."""
+    by_name = {p.NAME: p for p in processors}
+    unknown = (config.processors_included | config.processors_excluded) - by_name.keys()
+    if unknown:
+        raise UserValueError(f"Unknown processor(s): {', '.join(sorted(unknown))}. "
+                             f"Available: {', '.join(sorted(by_name))}.")
+    if config.processors_included and config.processors_excluded:
+        raise UserValueError("Cannot set both processors_included and processors_excluded.")
+
+    if config.processors_included:
+        deps = {p.NAME: [d for d in (getattr(p, "REQUIRED_PROCESSORS", ()) or ()) if d in by_name]
+                for p in processors}
+        selected_names, auto_enabled = _collect_related_processors(config.processors_included, deps)
+        for dep, requirers in sorted(auto_enabled.items()):
+            logger.info("Auto-enabling processor '%s' (required by %s).", dep, ", ".join(sorted(requirers)))
+        selected = [p for p in processors if p.NAME in selected_names]
+    elif config.processors_excluded:
+        dependents: Dict[str, List[str]] = {}
+        for p in processors:
+            for dep in getattr(p, "REQUIRED_PROCESSORS", ()) or ():
+                dependents.setdefault(dep, []).append(p.NAME)
+        excluded_names, skipped = _collect_related_processors(config.processors_excluded, dependents)
+        for name, reasons in sorted(skipped.items()):
+            logger.warning("Skipping processor '%s': requires excluded processor(s) %s.", name, ", ".join(sorted(reasons)))
+        selected = [p for p in processors if p.NAME not in excluded_names]
+    else:
+        selected = list(processors)
+
+    return resolve_processor_dependencies(selected)
 
 
 # Fields that are PP-internal per-chunk values, not image-level metadata.
@@ -704,7 +755,9 @@ def _process_memory_chunk(
             row = proc.run_chunk(mem_record)
             timing[f"proc_{proc.NAME}"] = timing.get(f"proc_{proc.NAME}", 0.0) + (time.perf_counter() - _t)
         except Exception as exc:
-            logger.warning("worker: %s raised on memory chunk of %s: %s", proc.NAME, file_path, exc)
+            logger.debug("worker: %s raised on memory chunk of %s: %s", proc.NAME, file_path, exc)
+            msg = f"Processor '{proc.NAME}' failed on memory chunk ({type(exc).__name__}: {exc})"
+            chunk_warnings[msg] = chunk_warnings.get(msg, 0) + 1
             continue
         if row:
             _stamp_coordinates_to_row(row, dim_order, mem_origin, arr.shape)
@@ -750,7 +803,9 @@ def _process_memory_chunk(
                 row = proc.run_chunk(proc_record)
                 timing[f"proc_{proc.NAME}"] = timing.get(f"proc_{proc.NAME}", 0.0) + (time.perf_counter() - _t)
             except Exception as exc:
-                logger.warning("worker: %s raised on leaf of %s: %s", proc.NAME, file_path, exc)
+                logger.debug("worker: %s raised on leaf of %s: %s", proc.NAME, file_path, exc)
+                msg = f"Processor '{proc.NAME}' failed on leaf chunk ({type(exc).__name__}: {exc})"
+                chunk_warnings[msg] = chunk_warnings.get(msg, 0) + 1
                 continue
             if row:
                 leaf_row.update(row)

@@ -94,7 +94,7 @@ def _scalar_rows_agg(fn):
         if not vals:
             return None
         arr = np.asarray(vals, dtype=float)
-        return fn(arr) if np.any(np.isfinite(arr)) else None
+        return float(fn(arr)) if np.any(np.isfinite(arr)) else None
     return agg
 
 
