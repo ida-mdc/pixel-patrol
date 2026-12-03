@@ -224,6 +224,7 @@ class SharkCamLoader:
 <tr><td><code>OUTPUT_SCHEMA_DESCRIPTIONS</code></td><td><code>dict[str, str]</code></td><td>one-line description for each column declared in <code>OUTPUT_SCHEMA</code></td></tr>
 <tr><td><code>run_chunk(record)</code></td><td><code>(Record) -> dict</code></td><td>does the actual computation on one chunk</td></tr>
 <tr><td><code>get_aggregation(name)</code></td><td><code>(str) -> Callable | None</code></td><td>how to combine multiple chunks' values for column <code>name</code> into the per-image value</td></tr>
+<tr><td><code>REQUIRED_PROCESSORS</code></td><td><code>tuple[str, ...]</code></td><td>optional (<code>LEAF</code> only); processors that must run first (their chunk outputs are in <code>record.features</code>)</td></tr>
 </tbody>
 </table>
 
@@ -265,6 +266,7 @@ class GlowSpotterProcessor:
 <div class="wc-flags">
 <div class="wc-flag wc-flag-blue"><span class="fi">💡</span><div><code>CHUNK_KIND</code> shapes how your data arrives, and which unit your computation needs to handle. <code>LEAF</code> - the more common pick for metric processors - tiles large images into memory-safe pieces and runs your computation on each one; <code>MEMORY</code> hands you the whole record at once, which is only safe when you know it comfortably fits in memory.</div></div>
 <div class="wc-flag wc-flag-blue"><span class="fi">💡</span><div><code>OUTPUT = "features"</code> merges your columns into the existing table - the right choice for almost any custom metric. <code>"record"</code> is for processors that produce a brand-new derived image instead (a mask, a projection, ...).</div></div>
+<div class="wc-flag wc-flag-blue"><span class="fi">💡</span><div>Need outputs from another processor? Set <code>REQUIRED_PROCESSORS = ("raster-basic",)</code> (<code>LEAF</code> only) and read them from <code>record.features</code>.</div></div>
 </div>
 
 </div>
