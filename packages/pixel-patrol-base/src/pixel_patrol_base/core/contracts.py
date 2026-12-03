@@ -90,6 +90,7 @@ class PixelPatrolProcessor(Protocol):
     INPUT: RecordSpec
     OUTPUT: ProcessorOutput            # "features" or "record"
     OUTPUT_SCHEMA: Dict[str, Any]
+    REQUIRED_PROCESSORS: Tuple[str, ...]  # optional; processor NAMEs that must run before this one
     def run_chunk(self, record: Record) -> Dict[str, Any]: ...
     def get_aggregation(self, name: str) -> Optional[Any]: ...
 

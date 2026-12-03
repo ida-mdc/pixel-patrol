@@ -262,6 +262,7 @@ class RasterProcessor:
     NAME:        str = ""
     DESCRIPTION: str = ""
     CHUNK_KIND  = ChunkKind.LEAF
+    REQUIRED_PROCESSORS: Tuple[str, ...] = ()
     METRICS:    Tuple[RasterMetricSpec, ...] = ()
     INPUT       = RecordSpec(axes=set(), kinds={"intensity"})
     OUTPUT      = "features"

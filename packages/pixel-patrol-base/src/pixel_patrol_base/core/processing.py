@@ -39,6 +39,7 @@ import time
 import warnings
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
+from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 from typing import (
     Any, Callable, Dict, Generator, Iterator, List,
@@ -59,7 +60,8 @@ from pixel_patrol_base.core.file_system import FOLDER_DATASET_KEY, _discover_fil
 from pixel_patrol_base.utils.df_utils import add_parent_level_columns
 from pixel_patrol_base.core.processing_config import ProcessingConfig
 from pixel_patrol_base.core.record import Record, record_from
-from pixel_patrol_base.core.specs import is_record_matching_processor
+from pixel_patrol_base.core.specs import is_kind_match, is_record_matching_processor
+from pixel_patrol_base.exceptions import UserValueError
 
 # Dask sets distributed.* loggers to INFO at import time - suppress after importing.
 for _name in ("distributed", "distributed.worker", "distributed.scheduler",
@@ -85,6 +87,86 @@ def _silence_third_party_warnings():
             return
         _sw(m, c, f, l, *a, **kw)
     warnings.showwarning = _filtered
+
+
+# ---------------------------------------------------------------------------
+# Processor dependency resolution
+# ---------------------------------------------------------------------------
+
+def _validate_input_compatibility(proc: Any, dep: Any) -> None:
+    """Ensure ``proc.INPUT`` is at least as strict as ``dep.INPUT`` so ``dep`` matches every record ``proc`` matches."""
+    proc_in = getattr(proc, "INPUT", None)
+    dep_in = getattr(dep, "INPUT", None)
+    if proc_in is None or dep_in is None:
+        return
+
+    dep_axes = dep_in.axes or set()
+    proc_axes = proc_in.axes or set()
+    if not dep_axes.issubset(proc_axes):
+        raise ValueError(
+            f"Processor '{proc.NAME}' requires '{dep.NAME}', so its INPUT.axes "
+            f"{sorted(proc_axes)} must include {sorted(dep_axes)}."
+        )
+
+    dep_caps = dep_in.capabilities or set()
+    proc_caps = proc_in.capabilities or set()
+    if not dep_caps.issubset(proc_caps):
+        raise ValueError(
+            f"Processor '{proc.NAME}' requires '{dep.NAME}', so its INPUT.capabilities "
+            f"{sorted(proc_caps)} must include {sorted(dep_caps)}."
+        )
+
+    # Check kinds when dep restricts them (skip if proc uses arbitrary regex kind_patterns).
+    if dep_in.kinds is not None and "*" not in dep_in.kinds:
+        if proc_in.kinds is None or "*" in proc_in.kinds:
+            raise ValueError(
+                f"Processor '{proc.NAME}' requires '{dep.NAME}', so its INPUT.kinds "
+                f"cannot be unrestricted while '{dep.NAME}' restricts kinds to {sorted(dep_in.kinds)}."
+            )
+        if not proc_in.kind_patterns:
+            for kind in proc_in.kinds:
+                matched = (
+                    kind in dep_in.kinds
+                    if kind.endswith("/*")
+                    else is_kind_match(kind, dep_in.kinds, dep_in.kind_patterns)
+                )
+                if not matched:
+                    raise ValueError(
+                        f"Processor '{proc.NAME}' requires '{dep.NAME}', but accepts kind '{kind}' "
+                        f"which is not matched by '{dep.NAME}'.INPUT."
+                    )
+
+
+def resolve_processor_dependencies(processors: List[Any]) -> List[Any]:
+    """Validate REQUIRED_PROCESSORS and return processors in topological execution order."""
+    by_name = {p.NAME: p for p in processors}
+    sorter: TopologicalSorter[str] = TopologicalSorter()
+
+    for proc in processors:
+        deps = tuple(getattr(proc, "REQUIRED_PROCESSORS", ()) or ())
+        missing = [d for d in deps if d not in by_name]
+        if missing:
+            raise UserValueError(
+                f"Processor '{proc.NAME}' requires processor(s) not enabled: "
+                f"{', '.join(sorted(missing))}."
+            )
+        for dep_name in deps:
+            dep = by_name[dep_name]
+            if getattr(proc, "CHUNK_KIND", None) != getattr(dep, "CHUNK_KIND", None):
+                raise ValueError(
+                    f"Processor '{proc.NAME}' ({getattr(proc, 'CHUNK_KIND', None)}) cannot depend on "
+                    f"'{dep_name}' ({getattr(dep, 'CHUNK_KIND', None)}): dependencies must share CHUNK_KIND."
+                )
+            _validate_input_compatibility(proc, dep)
+        sorter.add(proc.NAME, *deps)
+
+    try:
+        ordered_names = list(sorter.static_order())
+    except CycleError as exc:
+        cycle = " -> ".join(exc.args[1])
+        raise ValueError(f"Cyclic processor dependency detected: {cycle}") from exc
+
+    return [by_name[name] for name in ordered_names]
 
 
 # Fields that are PP-internal per-chunk values, not image-level metadata.

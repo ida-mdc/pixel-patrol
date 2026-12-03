@@ -54,6 +54,7 @@ class RasterImageProcessor:
     NAME:        str = ""
     DESCRIPTION: str = ""
     CHUNK_KIND  = ChunkKind.LEAF
+    REQUIRED_PROCESSORS: Tuple[str, ...] = ()
     METRICS:    Tuple[RasterMetricSpec, ...] = ()
     INPUT       = RecordSpec(axes={"X", "Y"}, kinds={"intensity"}, capabilities={"spatial-2d"})
     OUTPUT      = "features"
