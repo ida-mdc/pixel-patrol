@@ -79,36 +79,47 @@ def spectral_slope(arr: np.ndarray, cache: Optional[Dict] = None) -> np.ndarray:
     win = (np.hanning(h).astype(np.float32)[:, None]
            * np.hanning(w).astype(np.float32)[None, :])
     arr_windowed = arr_work * win  # broadcasts over leading dims
-    # 2-D FFT → power spectrum.
-    fft = np.fft.fft2(arr_windowed, axes=(-2, -1))
-    power = (fft.real ** 2 + fft.imag ** 2)  # (..., H, W), avoids complex abs
-    # Radial frequency for every FFT bin (cycles/pixel; Nyquist = 0.5).
+    # 2-D real FFT → half-spectrum power (Hermitian symmetry gives exact full-spectrum slope).
+    fft = np.fft.rfft2(arr_windowed, axes=(-2, -1))
+    power = (fft.real ** 2 + fft.imag ** 2)  # (..., H, W//2 + 1), avoids complex abs
+    # Radial frequency for every rfft2 bin (cycles/pixel; Nyquist = 0.5).
     fy = np.fft.fftfreq(h).astype(np.float32)
-    fx = np.fft.fftfreq(w).astype(np.float32)
-    freq = np.sqrt(fy[:, None] ** 2 + fx[None, :] ** 2).ravel()  # (H*W,)
+    fx = np.fft.rfftfreq(w).astype(np.float32)
+    rw = fx.size
+    freq = np.sqrt(fy[:, None] ** 2 + fx[None, :] ** 2).ravel()  # (H*rw,)
+    # Multiplicity of each rfft2 column in full fft2: kx=0 (and Nyquist if w is even) appear once, interior twice.
+    col_mult = np.full(rw, 2.0, dtype=np.float64)
+    col_mult[0] = 1.0
+    if w % 2 == 0:
+        col_mult[-1] = 1.0
+    mult = np.broadcast_to(col_mult[None, :], (h, rw)).ravel()
     # Mid-frequency band: skip DC and very low freqs; stop before noise floor.
     f_min, f_max = 0.05, 0.40
     mask = (freq >= f_min) & (freq <= f_max)
-    n_fit = mask.sum()
-    if n_fit < 10:
+    if int(mult[mask].sum()) < 10:
         return np.full(arr.shape[:-2], np.nan)
-    log_freq = np.log(freq[mask])                # (M,)
+    log_freq = np.log(freq[mask]).astype(np.float64)  # (M,)
+    w_band = mult[mask]
     # Fit log(power) = alpha * log(freq) + const for each leading-dim slice.
-    power_flat = power.reshape(-1, h * w)         # (N_lead, H*W)
+    power_flat = power.reshape(-1, h * rw)            # (N_lead, H*rw)
     result_flat = np.full(power_flat.shape[0], np.nan, dtype=np.float32)
     for i, p_row in enumerate(power_flat):
         p_band = p_row[mask]
         valid = (p_band > 0) & np.isfinite(p_band)
-        if valid.sum() < 10:
+        wv = w_band[valid]
+        sw = float(wv.sum())
+        if sw < 10:
             continue
         lf = log_freq[valid]
-        lp = np.log(p_band[valid])
-        # Closed-form OLS slope: avoids the overhead and import of lstsq.
-        n = lf.size
-        denom = n * float(np.dot(lf, lf)) - float(lf.sum()) ** 2
+        lp = np.log(p_band[valid]).astype(np.float64)
+        # Weighted closed-form OLS slope: avoids overhead/import of lstsq and matches full fft2.
+        wlf = wv * lf
+        slf = float(wlf.sum())
+        slp = float(np.dot(wv, lp))
+        denom = sw * float(np.dot(wlf, lf)) - slf ** 2
         if denom == 0.0:
             continue
-        result_flat[i] = (n * float(np.dot(lf, lp)) - float(lf.sum()) * float(lp.sum())) / denom
+        result_flat[i] = (sw * float(np.dot(wlf, lp)) - slf * slp) / denom
     return result_flat.reshape(arr.shape[:-2])
 
 
