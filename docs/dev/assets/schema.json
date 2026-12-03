@@ -1916,47 +1916,7 @@
     {
       "source": "file",
       "target": "widget:file-stats",
-      "via": "modification_date"
-    },
-    {
-      "source": "processor:raster-histogram",
-      "target": "widget:histogram",
-      "via": "histogram_counts"
-    },
-    {
-      "source": "loader:nifti",
-      "target": "widget:histogram",
-      "via": "dtype"
-    },
-    {
-      "source": "loader:dicom",
-      "target": "widget:histogram",
-      "via": "dtype"
-    },
-    {
-      "source": "loader:tifffile",
-      "target": "widget:histogram",
-      "via": "dtype"
-    },
-    {
-      "source": "loader:h5",
-      "target": "widget:histogram",
-      "via": "dtype"
-    },
-    {
-      "source": "loader:bioio",
-      "target": "widget:histogram",
-      "via": "dtype"
-    },
-    {
-      "source": "loader:zarr",
-      "target": "widget:histogram",
-      "via": "dtype"
-    },
-    {
-      "source": "loader:geospatial",
-      "target": "widget:histogram",
-      "via": "dtype"
+      "via": "size_bytes"
     },
     {
       "source": "file",
@@ -1964,59 +1924,44 @@
       "via": "name"
     },
     {
-      "source": "loader:nifti",
-      "target": "widget:image-table",
-      "via": "nifti_intent"
-    },
-    {
-      "source": "processor:raster-basic",
-      "target": "widget:image-table",
-      "via": "nan_fraction"
-    },
-    {
-      "source": "file",
-      "target": "widget:image-table",
-      "via": "file_extension"
-    },
-    {
-      "source": "processor:raster-quality",
-      "target": "widget:image-table",
-      "via": "bright_clipping_fraction"
-    },
-    {
-      "source": "loader:geospatial",
-      "target": "widget:image-table",
-      "via": "longitude"
-    },
-    {
-      "source": "loader:h5",
-      "target": "widget:image-table",
-      "via": "h5_dataset_path"
-    },
-    {
-      "source": "loader:dicom",
-      "target": "widget:image-table",
-      "via": "dim_order"
+      "source": "processor:raster-histogram",
+      "target": "widget:histogram",
+      "via": "histogram_min"
     },
     {
       "source": "loader:tifffile",
-      "target": "widget:image-table",
-      "via": "dim_order"
+      "target": "widget:histogram",
+      "via": "dtype"
     },
     {
-      "source": "loader:bioio",
-      "target": "widget:image-table",
-      "via": "dim_order"
+      "source": "loader:nifti",
+      "target": "widget:histogram",
+      "via": "dtype"
     },
     {
       "source": "loader:zarr",
-      "target": "widget:image-table",
-      "via": "dim_order"
+      "target": "widget:histogram",
+      "via": "dtype"
     },
     {
-      "source": "processor:thumbnail",
-      "target": "widget:image-table",
-      "via": "thumbnail_norm_max"
+      "source": "loader:h5",
+      "target": "widget:histogram",
+      "via": "dtype"
+    },
+    {
+      "source": "loader:bioio",
+      "target": "widget:histogram",
+      "via": "dtype"
+    },
+    {
+      "source": "loader:geospatial",
+      "target": "widget:histogram",
+      "via": "dtype"
+    },
+    {
+      "source": "loader:dicom",
+      "target": "widget:histogram",
+      "via": "dtype"
     },
     {
       "source": "derived",
@@ -2024,9 +1969,59 @@
       "via": "size_<axis>"
     },
     {
+      "source": "loader:geospatial",
+      "target": "widget:image-table",
+      "via": "longitude"
+    },
+    {
+      "source": "loader:tifffile",
+      "target": "widget:image-table",
+      "via": "dim_order"
+    },
+    {
+      "source": "loader:nifti",
+      "target": "widget:image-table",
+      "via": "dim_order"
+    },
+    {
+      "source": "loader:zarr",
+      "target": "widget:image-table",
+      "via": "dim_order"
+    },
+    {
+      "source": "loader:h5",
+      "target": "widget:image-table",
+      "via": "dim_order"
+    },
+    {
+      "source": "loader:bioio",
+      "target": "widget:image-table",
+      "via": "dim_order"
+    },
+    {
+      "source": "loader:dicom",
+      "target": "widget:image-table",
+      "via": "dim_order"
+    },
+    {
       "source": "agg",
       "target": "widget:image-table",
       "via": "dim_<axis>"
+    },
+    {
+      "source": "processor:raster-basic",
+      "target": "widget:image-table",
+      "via": "mean_intensity"
+    },
+    {
+      "source": "file",
+      "target": "widget:image-table",
+      "via": "imported_path_short"
+    },
+    {
+      "source": "processor:raster-quality",
+      "target": "widget:image-table",
+      "via": "laplacian_variance"
     },
     {
       "source": "processor:nodata-statistics",
@@ -2034,39 +2029,44 @@
       "via": "nodata_count"
     },
     {
-      "source": "loader:nifti",
-      "target": "widget:metadata",
-      "via": "dim_order"
-    },
-    {
-      "source": "loader:dicom",
-      "target": "widget:metadata",
-      "via": "dim_order"
+      "source": "processor:thumbnail",
+      "target": "widget:image-table",
+      "via": "thumbnail_norm_max"
     },
     {
       "source": "loader:tifffile",
       "target": "widget:metadata",
-      "via": "dim_order"
+      "via": "dtype"
     },
     {
-      "source": "loader:h5",
+      "source": "loader:nifti",
       "target": "widget:metadata",
-      "via": "dim_order"
-    },
-    {
-      "source": "loader:bioio",
-      "target": "widget:metadata",
-      "via": "dim_order"
+      "via": "dtype"
     },
     {
       "source": "loader:zarr",
       "target": "widget:metadata",
-      "via": "dim_order"
+      "via": "dtype"
+    },
+    {
+      "source": "loader:h5",
+      "target": "widget:metadata",
+      "via": "dtype"
+    },
+    {
+      "source": "loader:bioio",
+      "target": "widget:metadata",
+      "via": "dtype"
     },
     {
       "source": "loader:geospatial",
       "target": "widget:metadata",
-      "via": "dim_order"
+      "via": "dtype"
+    },
+    {
+      "source": "loader:dicom",
+      "target": "widget:metadata",
+      "via": "dtype"
     },
     {
       "source": "derived",
@@ -2074,14 +2074,14 @@
       "via": "ndim"
     },
     {
-      "source": "processor:thumbnail",
-      "target": "widget:mosaic",
-      "via": "thumbnail_dtype"
-    },
-    {
       "source": "file",
       "target": "widget:mosaic",
       "via": "name"
+    },
+    {
+      "source": "processor:thumbnail",
+      "target": "widget:mosaic",
+      "via": "thumbnail_dtype"
     },
     {
       "source": "processor:nodata-statistics",
@@ -2106,7 +2106,7 @@
     {
       "source": "processor:raster-quality",
       "target": "widget:stats-across-dims-quality",
-      "via": "bright_clipping_fraction"
+      "via": "dark_clipping_fraction"
     },
     {
       "source": "processor:raster-basic",
@@ -2116,12 +2116,12 @@
     {
       "source": "file",
       "target": "widget:summary",
-      "via": "path"
+      "via": "size_bytes"
     },
     {
       "source": "file",
       "target": "widget:sunburst",
-      "via": "path"
+      "via": "size_bytes"
     },
     {
       "source": "processor:raster-basic",
@@ -2131,7 +2131,7 @@
     {
       "source": "processor:raster-quality",
       "target": "widget:violin-quality",
-      "via": "bright_clipping_fraction"
+      "via": "dark_clipping_fraction"
     },
     {
       "source": "processor:raster-basic",
