@@ -135,9 +135,12 @@ class TestProcessorDependencies:
          RecordSpec(axes={"X", "Y"}, kinds={"intensity", "label"}),
          "not matched"),
         (RecordSpec(axes={"X", "Y"}, kinds={"intensity"}),
+         RecordSpec(axes={"X", "Y"}, kinds={"intensity", "label"}, kind_patterns=[re.compile("intensity")]),
+         "not matched"),
+        (RecordSpec(axes={"X", "Y"}, kinds={"intensity"}),
          RecordSpec(axes={"X", "Y"}, kinds=None),
          "cannot be unrestricted"),
-    ], ids=["missing_axis", "missing_capability", "extra_kind", "unrestricted_kinds"])
+    ], ids=["missing_axis", "missing_capability", "extra_kind", "extra_kind_with_patterns", "unrestricted_kinds"])
     def test_looser_input_raises_value_error(self, dep_in, proc_in, match):
         a = _proc("a", input_spec=dep_in)
         b = _proc("b", requires=("a",), input_spec=proc_in)

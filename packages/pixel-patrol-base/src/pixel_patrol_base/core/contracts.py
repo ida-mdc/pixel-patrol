@@ -85,12 +85,18 @@ class PixelPatrolLoader(Protocol):
 
 
 class PixelPatrolProcessor(Protocol):
+    """Protocol for processor plugins.
+
+    Optional class attributes (not required by the protocol):
+      - DESCRIPTION: str
+      - OUTPUT_SCHEMA_DESCRIPTIONS: Dict[str, str]
+      - REQUIRED_PROCESSORS: Tuple[str, ...]  (LEAF only; upstream processor NAMEs)
+    """
     NAME: str
     CHUNK_KIND: ChunkKind
     INPUT: RecordSpec
     OUTPUT: ProcessorOutput            # "features" or "record"
     OUTPUT_SCHEMA: Dict[str, Any]
-    REQUIRED_PROCESSORS: Tuple[str, ...]  # optional; processor NAMEs that must run before this one
     def run_chunk(self, record: Record) -> Dict[str, Any]: ...
     def get_aggregation(self, name: str) -> Optional[Any]: ...
 

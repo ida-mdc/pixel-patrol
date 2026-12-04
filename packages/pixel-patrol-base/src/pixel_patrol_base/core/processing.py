@@ -116,25 +116,24 @@ def _validate_input_compatibility(proc: Any, dep: Any) -> None:
             f"{sorted(proc_caps)} must include {sorted(dep_caps)}."
         )
 
-    # Check kinds when dep restricts them (skip if proc uses arbitrary regex kind_patterns).
+    # Check explicit kinds when dep restricts them (regex kind_patterns are validated at runtime).
     if dep_in.kinds is not None and "*" not in dep_in.kinds:
         if proc_in.kinds is None or "*" in proc_in.kinds:
             raise ValueError(
                 f"Processor '{proc.NAME}' requires '{dep.NAME}', so its INPUT.kinds "
                 f"cannot be unrestricted while '{dep.NAME}' restricts kinds to {sorted(dep_in.kinds)}."
             )
-        if not proc_in.kind_patterns:
-            for kind in proc_in.kinds:
-                matched = (
-                    kind in dep_in.kinds
-                    if kind.endswith("/*")
-                    else is_kind_match(kind, dep_in.kinds, dep_in.kind_patterns)
+        for kind in proc_in.kinds:
+            matched = (
+                kind in dep_in.kinds
+                if kind.endswith("/*")
+                else is_kind_match(kind, dep_in.kinds, dep_in.kind_patterns)
+            )
+            if not matched:
+                raise ValueError(
+                    f"Processor '{proc.NAME}' requires '{dep.NAME}', but accepts kind '{kind}' "
+                    f"which is not matched by '{dep.NAME}'.INPUT."
                 )
-                if not matched:
-                    raise ValueError(
-                        f"Processor '{proc.NAME}' requires '{dep.NAME}', but accepts kind '{kind}' "
-                        f"which is not matched by '{dep.NAME}'.INPUT."
-                    )
 
 
 def resolve_processor_dependencies(processors: List[Any]) -> List[Any]:
@@ -273,6 +272,28 @@ def _count_failed_images(task: Any, failed_chunked_files: Set[int]) -> int:
 
 
 Task = Union[BatchTask, MemoryChunkTask, ContainerTask]
+
+
+@dataclass
+class _WarningSummary:
+    """Aggregated warning counts across chunks and files for one warning message."""
+    chunks: int = 0
+    files: Set[int] = field(default_factory=set)
+    sample_path: str = ""
+
+    def add(self, count: int, file_index: int, file_path: str) -> None:
+        self.chunks += count
+        self.files.add(file_index)
+        if not self.sample_path and file_path:
+            self.sample_path = file_path
+
+    def format(self, msg: str) -> str:
+        if not self.sample_path:
+            return f"{msg} ({self.chunks} chunk(s))."
+        n_files = len(self.files)
+        if n_files == 1:
+            return f"{msg} ({self.chunks} chunk(s) in {self.sample_path})."
+        return f"{msg} ({self.chunks} chunk(s) across {n_files} file(s), e.g. {self.sample_path})."
 
 
 @dataclass
@@ -1250,7 +1271,7 @@ def _coordinate_pipeline(
             postfix["chunks"] = _chunk_info[0]
         pbar.set_postfix(postfix, refresh=False)
 
-    all_warnings: Dict[str, int] = {}
+    all_warnings: Dict[str, _WarningSummary] = {}
 
     def _handle_record(
         chunk_results: List[MemoryChunkResult],
@@ -1258,11 +1279,12 @@ def _coordinate_pipeline(
         child_id:      Optional[str],
     ) -> None:
         nonlocal completed_records
+        file_path = str(files_meta[file_index].get("path") or "")
         for cr in chunk_results:
             for k, v in cr.timing.items():
                 all_timing[k] = all_timing.get(k, 0.0) + v
             for msg, n in cr.warnings.items():
-                all_warnings[msg] = all_warnings.get(msg, 0) + n
+                all_warnings.setdefault(msg, _WarningSummary()).add(n, file_index, file_path)
         obs_rows = _rollup(chunk_results, processors, config.slice_size)
         if obs_rows:
             writer.add(_join_file_metadata(obs_rows, files_meta[file_index], child_id))
@@ -1360,8 +1382,8 @@ def _coordinate_pipeline(
     )
     if error_records:
         logger.warning("%d image(s) were not processed - see warnings above for affected files.", error_records)
-    for msg, count in sorted(all_warnings.items()):
-        logger.warning("%s (%d chunk(s)).", msg, count)
+    for msg, summary in sorted(all_warnings.items()):
+        logger.warning("%s", summary.format(msg))
 
     logging.getLogger("distributed.worker.memory").removeHandler(_pause_handler)
 

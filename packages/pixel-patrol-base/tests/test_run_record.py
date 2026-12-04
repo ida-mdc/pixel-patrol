@@ -8,8 +8,9 @@ behavior, not a hand-built stand-in.
 from __future__ import annotations
 
 import numpy as np
+import pytest
 
-from pixel_patrol_base.core.processing import _run_record, _rollup
+from pixel_patrol_base.core.processing import _WarningSummary, _rollup, _run_record
 from pixel_patrol_base.core.processing_config import ProcessingConfig
 from pixel_patrol_base.core.record import record_from
 from pixel_patrol_base.plugins.processors.raster_processor import BasicMetricsProcessor, HistogramProcessor
@@ -145,3 +146,12 @@ def test_downstream_skipped_when_upstream_produces_no_output(up_fn):
     assert not called
     assert result.warnings == {"Processor 'down' skipped: dependency 'up' produced no output": 2}
 
+
+def test_warning_summary_formatting():
+    summary = _WarningSummary()
+    summary.add(2, 0, "/data/a.tif")
+    summary.add(3, 0, "/data/a.tif")  # same file (e.g. second memory chunk or container sub-image)
+    assert summary.format("oops") == "oops (5 chunk(s) in /data/a.tif)."
+
+    summary.add(1, 1, "/data/b.tif")
+    assert summary.format("oops") == "oops (6 chunk(s) across 2 file(s), e.g. /data/a.tif)."
