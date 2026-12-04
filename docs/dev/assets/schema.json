@@ -1919,17 +1919,17 @@
       "via": "size_bytes"
     },
     {
+      "source": "processor:raster-histogram",
+      "target": "widget:histogram",
+      "via": "histogram_max"
+    },
+    {
       "source": "file",
       "target": "widget:histogram",
       "via": "name"
     },
     {
-      "source": "processor:raster-histogram",
-      "target": "widget:histogram",
-      "via": "histogram_min"
-    },
-    {
-      "source": "loader:tifffile",
+      "source": "loader:h5",
       "target": "widget:histogram",
       "via": "dtype"
     },
@@ -1939,12 +1939,12 @@
       "via": "dtype"
     },
     {
-      "source": "loader:zarr",
+      "source": "loader:dicom",
       "target": "widget:histogram",
       "via": "dtype"
     },
     {
-      "source": "loader:h5",
+      "source": "loader:zarr",
       "target": "widget:histogram",
       "via": "dtype"
     },
@@ -1954,54 +1954,39 @@
       "via": "dtype"
     },
     {
+      "source": "loader:tifffile",
+      "target": "widget:histogram",
+      "via": "dtype"
+    },
+    {
       "source": "loader:geospatial",
       "target": "widget:histogram",
       "via": "dtype"
     },
     {
-      "source": "loader:dicom",
-      "target": "widget:histogram",
-      "via": "dtype"
+      "source": "processor:raster-basic",
+      "target": "widget:image-table",
+      "via": "max_intensity"
+    },
+    {
+      "source": "loader:geospatial",
+      "target": "widget:image-table",
+      "via": "crs_str"
+    },
+    {
+      "source": "file",
+      "target": "widget:image-table",
+      "via": "depth"
+    },
+    {
+      "source": "processor:raster-quality",
+      "target": "widget:image-table",
+      "via": "spectral_slope"
     },
     {
       "source": "derived",
       "target": "widget:image-table",
-      "via": "size_<axis>"
-    },
-    {
-      "source": "loader:geospatial",
-      "target": "widget:image-table",
-      "via": "longitude"
-    },
-    {
-      "source": "loader:tifffile",
-      "target": "widget:image-table",
-      "via": "dim_order"
-    },
-    {
-      "source": "loader:nifti",
-      "target": "widget:image-table",
-      "via": "dim_order"
-    },
-    {
-      "source": "loader:zarr",
-      "target": "widget:image-table",
-      "via": "dim_order"
-    },
-    {
-      "source": "loader:h5",
-      "target": "widget:image-table",
-      "via": "dim_order"
-    },
-    {
-      "source": "loader:bioio",
-      "target": "widget:image-table",
-      "via": "dim_order"
-    },
-    {
-      "source": "loader:dicom",
-      "target": "widget:image-table",
-      "via": "dim_order"
+      "via": "num_pixels"
     },
     {
       "source": "agg",
@@ -2009,24 +1994,34 @@
       "via": "dim_<axis>"
     },
     {
-      "source": "processor:raster-basic",
+      "source": "loader:h5",
       "target": "widget:image-table",
-      "via": "mean_intensity"
+      "via": "dim_order"
     },
     {
-      "source": "file",
+      "source": "loader:nifti",
       "target": "widget:image-table",
-      "via": "imported_path_short"
+      "via": "dim_order"
     },
     {
-      "source": "processor:raster-quality",
+      "source": "loader:dicom",
       "target": "widget:image-table",
-      "via": "laplacian_variance"
+      "via": "dim_order"
     },
     {
-      "source": "processor:nodata-statistics",
+      "source": "loader:zarr",
       "target": "widget:image-table",
-      "via": "nodata_count"
+      "via": "dim_order"
+    },
+    {
+      "source": "loader:bioio",
+      "target": "widget:image-table",
+      "via": "dim_order"
+    },
+    {
+      "source": "loader:tifffile",
+      "target": "widget:image-table",
+      "via": "dim_order"
     },
     {
       "source": "processor:thumbnail",
@@ -2034,7 +2029,12 @@
       "via": "thumbnail_norm_max"
     },
     {
-      "source": "loader:tifffile",
+      "source": "processor:nodata-statistics",
+      "target": "widget:image-table",
+      "via": "nodata_count"
+    },
+    {
+      "source": "loader:h5",
       "target": "widget:metadata",
       "via": "dtype"
     },
@@ -2044,12 +2044,12 @@
       "via": "dtype"
     },
     {
-      "source": "loader:zarr",
+      "source": "loader:dicom",
       "target": "widget:metadata",
       "via": "dtype"
     },
     {
-      "source": "loader:h5",
+      "source": "loader:zarr",
       "target": "widget:metadata",
       "via": "dtype"
     },
@@ -2059,12 +2059,12 @@
       "via": "dtype"
     },
     {
-      "source": "loader:geospatial",
+      "source": "loader:tifffile",
       "target": "widget:metadata",
       "via": "dtype"
     },
     {
-      "source": "loader:dicom",
+      "source": "loader:geospatial",
       "target": "widget:metadata",
       "via": "dtype"
     },
@@ -2074,14 +2074,14 @@
       "via": "ndim"
     },
     {
-      "source": "file",
-      "target": "widget:mosaic",
-      "via": "name"
-    },
-    {
       "source": "processor:thumbnail",
       "target": "widget:mosaic",
       "via": "thumbnail_dtype"
+    },
+    {
+      "source": "file",
+      "target": "widget:mosaic",
+      "via": "name"
     },
     {
       "source": "processor:nodata-statistics",
@@ -2101,17 +2101,17 @@
     {
       "source": "processor:raster-basic",
       "target": "widget:stats-across-dims-basic",
-      "via": "std_intensity"
-    },
-    {
-      "source": "processor:raster-quality",
-      "target": "widget:stats-across-dims-quality",
-      "via": "dark_clipping_fraction"
+      "via": "min_intensity"
     },
     {
       "source": "processor:raster-basic",
       "target": "widget:stats-across-dims-quality",
       "via": "nan_fraction"
+    },
+    {
+      "source": "processor:raster-quality",
+      "target": "widget:stats-across-dims-quality",
+      "via": "dark_clipping_fraction"
     },
     {
       "source": "file",
@@ -2126,17 +2126,17 @@
     {
       "source": "processor:raster-basic",
       "target": "widget:violin-basic",
-      "via": "std_intensity"
-    },
-    {
-      "source": "processor:raster-quality",
-      "target": "widget:violin-quality",
-      "via": "dark_clipping_fraction"
+      "via": "min_intensity"
     },
     {
       "source": "processor:raster-basic",
       "target": "widget:violin-quality",
       "via": "nan_fraction"
+    },
+    {
+      "source": "processor:raster-quality",
+      "target": "widget:violin-quality",
+      "via": "dark_clipping_fraction"
     }
   ]
 }
