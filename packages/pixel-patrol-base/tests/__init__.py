@@ -1,5 +1,3 @@
-from pixel_patrol_base.core.project import Project
-
 import logging
 
 # Configure root logger for basic console output

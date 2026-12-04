@@ -1,0 +1,9 @@
+target-version = "py312"
+extend-exclude = ["playground"]
+
+[lint]
+# F      pyflakes (unused imports/variables, undefined names, etc.)
+# PIE810 multiple-starts-ends-with
+# G201   logging-exc-info (use logger.exception in exception handler)
+# G202   logging-redundant-exc-info
+select = ["F", "PIE810", "G201", "G202"]

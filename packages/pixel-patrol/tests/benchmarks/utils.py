@@ -668,6 +668,6 @@ def print_scenario_header(config: DatasetConfig, branch: Optional[str] = None) -
 def print_footer(results_dir: Path = DEFAULT_RESULTS_DIR) -> None:
     """Print a standard benchmark footer."""
     print(f"\n{'=' * 70}")
-    print(f"BENCHMARK COMPLETE")
+    print("BENCHMARK COMPLETE")
     print(f"Results saved to: {results_dir}/")
     print(f"{'=' * 70}")

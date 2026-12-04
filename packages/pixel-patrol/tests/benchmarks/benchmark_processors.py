@@ -215,7 +215,7 @@ def run_processor_cycle(
             mem_str = f"{memory_delta / 1024 / 1024:.1f}MB" if PSUTIL_AVAILABLE else "N/A"
             print(f"    Run {iteration}: Wall time: {wall_time:.3f}s | Memory: {mem_str} | Records: {n_records}")
             if processor_times:
-                print(f"    [Processors]")
+                print("    [Processors]")
                 for name in sorted(processor_times.keys()):
                     print(f"      {name}: {processor_times[name]:.3f}s")
 
@@ -250,7 +250,7 @@ def run_scenario(
         images_dir = dataset_dir / config.name
         print(f"  [Setup] Using existing dataset: {images_dir}")
     else:
-        print(f"  [Setup] Generating dataset...")
+        print("  [Setup] Generating dataset...")
         images_dir = generate_dataset(tmp_dir, config)
 
     # Warmup iterations

@@ -1,6 +1,5 @@
 from pathlib import Path
-from typing import Any, Iterator, Set, Tuple
-from typing import List
+from typing import List, Set
 
 import numpy as np
 import pytest
