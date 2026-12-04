@@ -122,11 +122,11 @@ def test_downstream_processor_receives_upstream_features():
     assert result.warnings == {}
 
 
-@pytest.mark.parametrize("up_fn", [
-    _raise,
-    lambda self, record: {},
+@pytest.mark.parametrize("up_fn,expect_fail_warn", [
+    (_raise, True),
+    (lambda self, record: {}, False),
 ], ids=["upstream_raises", "upstream_empty"])
-def test_downstream_skipped_when_upstream_produces_no_output(up_fn):
+def test_downstream_skipped_when_upstream_produces_no_output(up_fn, expect_fail_warn):
     called = []
 
     class Upstream(MockLeafProcessor):
@@ -144,7 +144,9 @@ def test_downstream_skipped_when_upstream_produces_no_output(up_fn):
     result = _run_record(record, record.data, (0, 0, 0), 0, None, procs, ProcessingConfig(), "/data/x.tif")
 
     assert not called
-    assert result.warnings == {"Processor 'down' skipped: dependency 'up' produced no output": 2}
+    assert result.warnings["Processor 'down' skipped: dependency 'up' produced no output"] == 2
+    has_fail = any("Processor 'up' failed on leaf chunk" in msg for msg in result.warnings)
+    assert has_fail is expect_fail_warn
 
 
 def test_warning_summary_formatting():
