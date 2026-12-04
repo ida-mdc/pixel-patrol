@@ -75,7 +75,9 @@ See [`pixel-patrol-example-extension`](https://github.com/ida-mdc/pixel-patrol-e
 
 ## Processor
 
-If you want to compute a metric on images - any images, regardless of who loaded them - write a processor extension. A processor receives loaded records and returns derived values that get merged into the table as new columns, by implementing the `PixelPatrolProcessor` protocol: `NAME`, `CHUNK_KIND`, `INPUT`, `OUTPUT`, `OUTPUT_SCHEMA`, `run_chunk`, and `get_aggregation` - every member is required.
+Write a processor extension to add new image metrics (independent of which loader read the image). Implement the `PixelPatrolProcessor` protocol: `NAME`, `CHUNK_KIND`, `INPUT`, `OUTPUT`, `OUTPUT_SCHEMA`, `run_chunk`, and `get_aggregation` are required; `REQUIRED_PROCESSORS` is optional.
+
+If your `LEAF` processor needs outputs from another `LEAF` processor, set `REQUIRED_PROCESSORS = ("other-processor",)`. Those processors run first and their chunk outputs are available in `record.features`.
 
 See [`pixel-patrol-example-extension`](https://github.com/ida-mdc/pixel-patrol-example-extension) for a full working example, including the complete protocol table.
 

@@ -39,6 +39,7 @@ import time
 import warnings
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
+from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 from typing import (
     Any, Callable, Dict, Generator, Iterator, List,
@@ -59,7 +60,8 @@ from pixel_patrol_base.core.file_system import FOLDER_DATASET_KEY, _discover_fil
 from pixel_patrol_base.utils.df_utils import add_parent_level_columns
 from pixel_patrol_base.core.processing_config import ProcessingConfig
 from pixel_patrol_base.core.record import Record, record_from
-from pixel_patrol_base.core.specs import is_record_matching_processor
+from pixel_patrol_base.core.specs import is_kind_match, is_record_matching_processor
+from pixel_patrol_base.exceptions import UserValueError
 
 # Dask sets distributed.* loggers to INFO at import time - suppress after importing.
 for _name in ("distributed", "distributed.worker", "distributed.scheduler",
@@ -85,6 +87,85 @@ def _silence_third_party_warnings():
             return
         _sw(m, c, f, l, *a, **kw)
     warnings.showwarning = _filtered
+
+
+# ---------------------------------------------------------------------------
+# Processor dependency resolution
+# ---------------------------------------------------------------------------
+
+def _validate_input_compatibility(proc: Any, dep: Any) -> None:
+    """Ensure ``proc.INPUT`` is at least as strict as ``dep.INPUT`` so ``dep`` matches every record ``proc`` matches."""
+    proc_in = getattr(proc, "INPUT", None)
+    dep_in = getattr(dep, "INPUT", None)
+    if proc_in is None or dep_in is None:
+        return
+
+    dep_axes = dep_in.axes or set()
+    proc_axes = proc_in.axes or set()
+    if not dep_axes.issubset(proc_axes):
+        raise ValueError(
+            f"Processor '{proc.NAME}' requires '{dep.NAME}', so its INPUT.axes "
+            f"{sorted(proc_axes)} must include {sorted(dep_axes)}."
+        )
+
+    dep_caps = dep_in.capabilities or set()
+    proc_caps = proc_in.capabilities or set()
+    if not dep_caps.issubset(proc_caps):
+        raise ValueError(
+            f"Processor '{proc.NAME}' requires '{dep.NAME}', so its INPUT.capabilities "
+            f"{sorted(proc_caps)} must include {sorted(dep_caps)}."
+        )
+
+    # Check explicit kinds when dep restricts them (regex kind_patterns are validated at runtime).
+    if dep_in.kinds is not None and "*" not in dep_in.kinds:
+        if proc_in.kinds is None or "*" in proc_in.kinds:
+            raise ValueError(
+                f"Processor '{proc.NAME}' requires '{dep.NAME}', so its INPUT.kinds "
+                f"cannot be unrestricted while '{dep.NAME}' restricts kinds to {sorted(dep_in.kinds)}."
+            )
+        for kind in proc_in.kinds:
+            matched = (
+                kind in dep_in.kinds
+                if kind.endswith("/*")
+                else is_kind_match(kind, dep_in.kinds, dep_in.kind_patterns)
+            )
+            if not matched:
+                raise ValueError(
+                    f"Processor '{proc.NAME}' requires '{dep.NAME}', but accepts kind '{kind}' "
+                    f"which is not matched by '{dep.NAME}'.INPUT."
+                )
+
+
+def resolve_processor_dependencies(processors: List[Any]) -> List[Any]:
+    """Validate REQUIRED_PROCESSORS and return processors in topological execution order."""
+    by_name = {p.NAME: p for p in processors}
+    sorter: TopologicalSorter[str] = TopologicalSorter()
+
+    for proc in processors:
+        deps = tuple(getattr(proc, "REQUIRED_PROCESSORS", ()) or ())
+        missing = [d for d in deps if d not in by_name]
+        if missing:
+            raise UserValueError(
+                f"Processor '{proc.NAME}' requires processor(s) not enabled: "
+                f"{', '.join(sorted(missing))}."
+            )
+        for dep_name in deps:
+            dep = by_name[dep_name]
+            if getattr(proc, "CHUNK_KIND", None) != ChunkKind.LEAF or getattr(dep, "CHUNK_KIND", None) != ChunkKind.LEAF:
+                raise ValueError(
+                    f"Processor '{proc.NAME}' ({getattr(proc, 'CHUNK_KIND', None)}) cannot depend on "
+                    f"'{dep_name}' ({getattr(dep, 'CHUNK_KIND', None)}): REQUIRED_PROCESSORS is only supported for LEAF processors."
+                )
+            _validate_input_compatibility(proc, dep)
+        sorter.add(proc.NAME, *deps)
+
+    try:
+        ordered_names = list(sorter.static_order())
+    except CycleError as exc:
+        cycle = " -> ".join(exc.args[1])
+        raise ValueError(f"Cyclic processor dependency detected: {cycle}") from exc
+
+    return [by_name[name] for name in ordered_names]
 
 
 # Fields that are PP-internal per-chunk values, not image-level metadata.
@@ -194,6 +275,28 @@ Task = Union[BatchTask, MemoryChunkTask, ContainerTask]
 
 
 @dataclass
+class _WarningSummary:
+    """Aggregated warning counts across chunks and files for one warning message."""
+    chunks: int = 0
+    files: Set[int] = field(default_factory=set)
+    sample_path: str = ""
+
+    def add(self, count: int, file_index: int, file_path: str) -> None:
+        self.chunks += count
+        self.files.add(file_index)
+        if not self.sample_path and file_path:
+            self.sample_path = file_path
+
+    def format(self, msg: str) -> str:
+        if not self.sample_path:
+            return f"{msg} ({self.chunks} chunk(s))."
+        n_files = len(self.files)
+        if n_files == 1:
+            return f"{msg} ({self.chunks} chunk(s) in {self.sample_path})."
+        return f"{msg} ({self.chunks} chunk(s) across {n_files} file(s), e.g. {self.sample_path})."
+
+
+@dataclass
 class MemoryChunkResult:
     """Output of processing one memory_chunk."""
     file_index:  int
@@ -202,6 +305,7 @@ class MemoryChunkResult:
     leaf_rows:   List[dict]        # one merged dict per leaf block (LEAF procs)
     image_meta:  Dict[str, Any]    # loader-provided image metadata, merged into all obs rows
     timing:      Dict[str, float]  = field(default_factory=dict)  # "load", "proc_<NAME>" → CPU-seconds
+    warnings:    Dict[str, int]    = field(default_factory=dict)  # warning message → chunk count
 
 
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -589,6 +693,7 @@ def _process_memory_chunk(
     # MEMORY pass
     chunk_rows: Dict[str, dict] = {}
     timing: Dict[str, float] = {}
+    chunk_warnings: Dict[str, int] = {}
     for proc in processors:
         if getattr(proc, "CHUNK_KIND", None) != ChunkKind.MEMORY:
             continue
@@ -606,26 +711,41 @@ def _process_memory_chunk(
             chunk_rows[proc.NAME] = row
 
     # LEAF pass
-    leaf_procs = [
-        p for p in processors
-        if getattr(p, "CHUNK_KIND", None) == ChunkKind.LEAF
-        and is_record_matching_processor(mem_record, p.INPUT)
-    ]
+    leaf_procs: List[Any] = []
+    matched_leaf: Set[str] = set()
+    for p in processors:
+        if getattr(p, "CHUNK_KIND", None) != ChunkKind.LEAF:
+            continue
+        if not is_record_matching_processor(mem_record, p.INPUT):
+            continue
+        if not set(getattr(p, "REQUIRED_PROCESSORS", ()) or ()).issubset(matched_leaf):
+            continue
+        leaf_procs.append(p)
+        matched_leaf.add(p.NAME)
     leaf_rows: List[dict] = []
 
     for leaf_arr, leaf_global_origin in _iter_leaf_blocks(arr, dim_order, config.slice_size, mem_origin):
         leaf_record = _build_record(mem_record, leaf_arr, leaf_global_origin)
         leaf_row: dict = {}
+        succeeded: Set[str] = set()
         for proc in leaf_procs:
+            deps = tuple(getattr(proc, "REQUIRED_PROCESSORS", ()) or ())
+            missing_dep = next((d for d in deps if d not in succeeded), None)
+            if missing_dep is not None:
+                msg = f"Processor '{proc.NAME}' skipped: dependency '{missing_dep}' produced no output"
+                chunk_warnings[msg] = chunk_warnings.get(msg, 0) + 1
+                continue
+            proc_record = replace(leaf_record, features=dict(leaf_row)) if leaf_row else leaf_record
             try:
                 _t = time.perf_counter()
-                row = proc.run_chunk(leaf_record)
+                row = proc.run_chunk(proc_record)
                 timing[f"proc_{proc.NAME}"] = timing.get(f"proc_{proc.NAME}", 0.0) + (time.perf_counter() - _t)
             except Exception as exc:
                 logger.warning("worker: %s raised on leaf of %s: %s", proc.NAME, file_path, exc)
                 continue
             if row:
                 leaf_row.update(row)
+                succeeded.add(proc.NAME)
         if leaf_row:
             _stamp_coordinates_to_row(leaf_row, dim_order, leaf_global_origin, leaf_arr.shape)
             leaf_rows.append(leaf_row)
@@ -633,7 +753,7 @@ def _process_memory_chunk(
     return MemoryChunkResult(
         file_index=file_index, child_id=child_id,
         chunk_rows=chunk_rows, leaf_rows=leaf_rows,
-        image_meta=image_meta, timing=timing,
+        image_meta=image_meta, timing=timing, warnings=chunk_warnings,
     )
 
 
@@ -1151,15 +1271,20 @@ def _coordinate_pipeline(
             postfix["chunks"] = _chunk_info[0]
         pbar.set_postfix(postfix, refresh=False)
 
+    all_warnings: Dict[str, _WarningSummary] = {}
+
     def _handle_record(
         chunk_results: List[MemoryChunkResult],
         file_index:    int,
         child_id:      Optional[str],
     ) -> None:
         nonlocal completed_records
+        file_path = str(files_meta[file_index].get("path") or "")
         for cr in chunk_results:
             for k, v in cr.timing.items():
                 all_timing[k] = all_timing.get(k, 0.0) + v
+            for msg, n in cr.warnings.items():
+                all_warnings.setdefault(msg, _WarningSummary()).add(n, file_index, file_path)
         obs_rows = _rollup(chunk_results, processors, config.slice_size)
         if obs_rows:
             writer.add(_join_file_metadata(obs_rows, files_meta[file_index], child_id))
@@ -1257,6 +1382,8 @@ def _coordinate_pipeline(
     )
     if error_records:
         logger.warning("%d image(s) were not processed - see warnings above for affected files.", error_records)
+    for msg, summary in sorted(all_warnings.items()):
+        logger.warning("%s", summary.format(msg))
 
     logging.getLogger("distributed.worker.memory").removeHandler(_pause_handler)
 

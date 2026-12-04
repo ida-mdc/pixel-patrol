@@ -1,5 +1,6 @@
 """Tests for raster processors - run_chunk and get_aggregation."""
 
+from dataclasses import replace
 import warnings
 
 import numpy as np
@@ -524,3 +525,31 @@ def test_aggregate_histogram_all_nan_chunks_no_warnings(hist_proc):
         warnings.simplefilter("error")
         counts = fn(rows, ())
     assert counts.sum() == 0
+
+
+@pytest.mark.parametrize("arr", [
+    np.arange(10, 200, dtype=np.uint8).reshape(10, 19),                # unclipped uint8
+    np.array([[0, 128, 255], [0, 50, 255]], dtype=np.uint8),           # clipped uint8
+    np.full((8, 8), 500, dtype=np.uint16),                             # constant uint16
+    np.array([[1.0, np.nan, 3.0], [4.0, 5.0, np.nan]], dtype=np.float32),
+    np.full((8, 8), np.nan, dtype=np.float32),                         # all-NaN
+    np.array([[1.0, np.inf, -np.inf], [2.0, 3.0, np.nan]], dtype=np.float32),
+    np.array([[1e100, 1.0], [2.0, 3.0]], dtype=np.float64),            # float64 overflow on float32 cast
+], ids=["unclipped_u8", "clipped_u8", "const_u16", "float_nan", "all_nan", "float_inf", "float64_overflow"])
+def test_feature_reuse_matches_standalone(proc, hist_proc, quality_proc, arr):
+    """Reusing raster-basic outputs in record.features produces exact same results as standalone."""
+    rec = record_from(arr, {"dim_order": "YX"})
+    rec_with_basic = replace(rec, features=proc.run_chunk(rec))
+    for downstream in (hist_proc, quality_proc):
+        standalone = downstream.run_chunk(rec)
+        reused = downstream.run_chunk(rec_with_basic)
+        assert reused.keys() == standalone.keys()
+        for k in standalone:
+            a, b = standalone[k], reused[k]
+            if isinstance(a, np.ndarray):
+                np.testing.assert_array_equal(b, a)
+            elif isinstance(a, float) and np.isnan(a):
+                assert np.isnan(b)
+            else:
+                assert b == a
+

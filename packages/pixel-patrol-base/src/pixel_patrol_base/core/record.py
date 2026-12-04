@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Mapping, Set, List
 import string
 import logging
@@ -14,6 +14,7 @@ class Record:
     kind: Kind
     meta: Mapping[str, Any]
     capabilities: Set[str]
+    features: Mapping[str, Any] = field(default_factory=dict)
 
 def as_list(v):
     if v is None:
