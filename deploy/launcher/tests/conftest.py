@@ -27,12 +27,12 @@ def _guard_home_dir():
 
     if not existed_before:
         assert not existed_after, (
-            f"~/.pixel-patrol was created by the test — "
-            f"make sure all paths are redirected to tmp_path."
+            "~/.pixel-patrol was created by the test — "
+            "make sure all paths are redirected to tmp_path."
         )
     else:
         mtime_after = _REAL_APP_DIR.stat().st_mtime
         assert mtime_after == mtime_before, (
-            f"~/.pixel-patrol was modified by the test (mtime changed) — "
-            f"make sure all paths are redirected to tmp_path."
+            "~/.pixel-patrol was modified by the test (mtime changed) — "
+            "make sure all paths are redirected to tmp_path."
         )

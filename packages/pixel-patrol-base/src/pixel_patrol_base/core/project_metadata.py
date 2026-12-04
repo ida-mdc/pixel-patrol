@@ -8,8 +8,11 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import List, Optional
+from typing import TYPE_CHECKING, List, Optional
 from importlib.metadata import version, PackageNotFoundError
+
+if TYPE_CHECKING:
+    from pixel_patrol_base.core.project import Project
 
 
 def _get_package_version() -> str:
@@ -95,7 +98,7 @@ class ProjectMetadata:
             failed_files=failed_files,
         )
 
-    def populate_from_project(self, project: "Project") -> "ProjectMetadata":  # type: ignore[name-defined] # noqa: F821
+    def populate_from_project(self, project: Project) -> ProjectMetadata:
         """Fill project_name, base_dir and paths from a live Project instance."""
         from pathlib import Path
         self.project_name = project.name

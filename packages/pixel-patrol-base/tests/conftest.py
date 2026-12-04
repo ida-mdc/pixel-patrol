@@ -1,6 +1,5 @@
 from pathlib import Path
-from typing import Set
-from typing import List
+from typing import List, Set
 
 import numpy as np
 import pytest
