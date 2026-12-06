@@ -149,3 +149,35 @@ def test_rgb24_dtype_converted_to_channels(tmp_path, loader):
     assert (data[..., 0] == 1).all()
     assert (data[..., 1] == 2).all()
     assert (data[..., 2] == 3).all()
+
+
+def test_scaled_nifti_reports_loaded_dtype(tmp_path, loader):
+    arr = np.arange(24, dtype=np.int16).reshape(2, 3, 4)
+    path = tmp_path / "scaled.nii"
+    hdr = nib.Nifti1Header()
+    hdr.set_data_dtype(np.int16)
+    hdr.set_data_shape(arr.shape)
+    hdr.set_slope_inter(0.5, 10.0)
+    with open(path, "wb") as f:
+        hdr.write_to(f)
+        f.write(b"\0" * (int(hdr["vox_offset"]) - f.tell()))
+        f.write(arr.tobytes(order="F"))
+
+    expected = np.asarray(nib.load(str(path)).dataobj)
+    assert expected.dtype != np.int16  # nibabel applies the scaling on read
+
+    info = loader.read_header(path)
+    assert info.dtype == expected.dtype
+
+    rec = loader.load(path)
+    assert rec.data.dtype == expected.dtype
+    assert rec.meta["dtype"] == str(expected.dtype)
+    np.testing.assert_allclose(rec.data.compute(), arr * 0.5 + 10.0)
+
+
+def test_unscaled_nifti_keeps_on_disk_dtype(tmp_path, loader):
+    path = tmp_path / "plain.nii"
+    _write_nifti(path, np.zeros((4, 4, 4), dtype=np.uint16))
+    rec = loader.load(path)
+    assert rec.data.dtype == np.uint16
+    assert rec.meta["dtype"] == "uint16"

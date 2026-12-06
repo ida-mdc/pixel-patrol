@@ -39,6 +39,17 @@ def _channel_field_dtype(dtype: np.dtype) -> np.dtype | None:
     return field_dtypes.pop() if len(field_dtypes) == 1 else None
 
 
+def _loaded_dtype(img: Any, dtype: np.dtype) -> np.dtype:
+    """dtype of the array nibabel returns, which differs from the on-disk dtype
+    when the header sets scl_slope/scl_inter (nibabel applies them on read)."""
+    slope = getattr(img.dataobj, "slope", 1.0)
+    inter = getattr(img.dataobj, "inter", 0.0)
+    if slope == 1 and inter == 0:
+        return dtype
+    corner = (slice(0, 1),) * len(img.shape)
+    return np.asarray(img.dataobj[corner]).dtype
+
+
 def _load_bids_sidecar(nifti_path: Path) -> Dict[str, Any]:
     """Read the BIDS JSON sidecar alongside a .nii or .nii.gz file, if present.
 
@@ -143,6 +154,7 @@ class NiftiLoader:
             dtype = channel_dtype
         else:
             dim_order = _nifti_dim_order(len(shape))
+            dtype = _loaded_dtype(img, dtype)
         return FileInfo(shape=shape, dtype=dtype, dim_order=dim_order, n_images=1)
 
     def load(self, file_path: Path) -> Record:
@@ -151,10 +163,11 @@ class NiftiLoader:
         shape, dtype, dim_order = info.shape, info.dtype, info.dim_order
         # sidecar merged first so header values take precedence on any key conflict
         meta = {**_load_bids_sidecar(file_path), **_extract_meta(img, dim_order)}
+        # dtype of the loaded data: per-channel for structured RGB, scaled for scl_slope/scl_inter
+        meta["dtype"] = str(dtype)
         raw_names = np.dtype(img.get_data_dtype()).names
         if raw_names is not None:
             meta["channel_names"] = list(raw_names)  # e.g. ['R', 'G', 'B']; only tagged rgb:C if they match
-            meta["dtype"] = str(dtype)  # per-channel dtype, not the original structured dtype
         data = da.from_delayed(
             dask.delayed(_load_nifti_array)(str(file_path)),
             shape=shape,
