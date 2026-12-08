@@ -154,6 +154,12 @@ const groupLabels = data.groups.map(group =>
     ctx.groupLabel(group)
 );
 
+// Plotly positions legends relative to the plot area; convert pixels to that unit.
+const axisSpace = 70;
+const legendRows = Math.ceil(data.ids.length / 8);
+const legendSpace = Math.min(160, 20 + legendRows * 20);
+const plotHeight = Math.max(120, data.groups.length * 55);
+
 return {
     barmode: 'stack',
 
@@ -205,13 +211,11 @@ return {
         text: 'Label Area Composition',
     },
 
-    height: Math.max(
-    360,
-    230 + data.groups.length * 55
-    ),
+    height: 100 + plotHeight + axisSpace + legendSpace,
 
     margin: {
-    b: 140,
+    t: 100,
+    b: axisSpace + legendSpace,
     },
 
     legend: {
@@ -219,7 +223,7 @@ return {
     traceorder: 'normal',
     x: 0,
     xanchor: 'left',
-    y: -0.5,
+    y: -axisSpace / plotHeight,
     yanchor: 'top',
     },
     }),
