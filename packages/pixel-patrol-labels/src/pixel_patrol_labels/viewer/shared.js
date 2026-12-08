@@ -227,7 +227,6 @@ let busy = false;
 
 
 // Root container.
-
 const root = document.createElement('div');
 
 root.style.cssText = `
@@ -241,7 +240,6 @@ root.style.cssText = `
 
 
 // Dropdown label.
-
 const label = document.createElement('div');
 
 label.textContent = 'Exclude label IDs';
@@ -249,7 +247,6 @@ label.style.marginBottom = '4px';
 
 
 // Dropdown button.
-
 const toggle = document.createElement('button');
 
 toggle.type = 'button';
@@ -266,7 +263,6 @@ toggle.setAttribute('aria-expanded', 'false');
 
 
 // Dropdown panel.
-
 const panel = document.createElement('div');
 
 panel.className = 'border rounded shadow-sm bg-body';
@@ -285,7 +281,6 @@ panel.hidden = true;
 
 
 // Search input.
-
 const search = document.createElement('input');
 
 search.type = 'search';
@@ -295,7 +290,6 @@ search.setAttribute('aria-label', 'Search label IDs');
 
 
 // Selection summary.
-
 const summary = document.createElement('div');
 
 summary.className = 'text-muted';
@@ -307,7 +301,6 @@ summary.style.cssText = `
 
 
 // Scrollable list of label IDs.
-
 const list = document.createElement('div');
 
 list.style.cssText = `
@@ -318,7 +311,6 @@ list.style.cssText = `
 
 
 // Pagination controls.
-
 const pagination = document.createElement('div');
 
 pagination.style.cssText = `
@@ -349,7 +341,6 @@ pagination.append(previous, pageLabel, next);
 
 
 // Action buttons.
-
 const actions = document.createElement('div');
 
 actions.style.cssText = `
@@ -382,7 +373,6 @@ actions.append(selectAll, clear, apply);
 
 
 // Assemble the dropdown.
-
 panel.append(
     search,
     summary,
@@ -523,6 +513,7 @@ function openPanel() {
 
     panel.hidden = false;
     toggle.setAttribute('aria-expanded', 'true');
+    document.addEventListener('click', closeOnOutsideClick);
 
     search.focus();
 }
@@ -534,11 +525,21 @@ function openPanel() {
 function closePanel() {
     panel.hidden = true;
     toggle.setAttribute('aria-expanded', 'false');
+    document.removeEventListener('click', closeOnOutsideClick);
+}
+
+
+/**
+ * Close the dropdown when clicking outside of it.
+ */
+function closeOnOutsideClick(event) {
+    if (!root.contains(event.target)) {
+    closePanel();
+    }
 }
 
 
 // Dropdown interaction.
-
 toggle.addEventListener('click', () => {
     if (panel.hidden) {
     openPanel();
@@ -549,7 +550,6 @@ toggle.addEventListener('click', () => {
 
 
 // Search interaction.
-
 search.addEventListener('input', () => {
     page = 0;
     renderOptions();
@@ -558,7 +558,6 @@ search.addEventListener('input', () => {
 
 
 // Pagination interaction.
-
 previous.addEventListener('click', () => {
     page -= 1;
     renderOptions();
@@ -572,14 +571,12 @@ next.addEventListener('click', () => {
 });
 
 // Select all label IDs for exclusion.
-
 selectAll.addEventListener('click', () => {
   pending = new Set(ids);
   renderOptions();
 });
 
 // Clear pending selection.
-
 clear.addEventListener('click', () => {
     pending.clear();
     renderOptions();
@@ -587,7 +584,6 @@ clear.addEventListener('click', () => {
 
 
 // Apply selection and update the widget.
-
 apply.addEventListener('click', async () => {
     if (busy) {
     return;
@@ -625,18 +621,24 @@ apply.addEventListener('click', async () => {
 });
 
 
-// Close with Escape or when focus leaves the dropdown.
-
+// Close with Escape; cycle keyboard focus inside the open dropdown.
 root.addEventListener('keydown', event => {
     if (event.key === 'Escape') {
     closePanel();
     toggle.focus();
     }
-});
 
-root.addEventListener('focusout', event => {
-    if (!root.contains(event.relatedTarget)) {
-    closePanel();
+    if (event.key !== 'Tab' || panel.hidden) {
+    return;
+    }
+
+    const [edge, wrapTo] = event.shiftKey
+    ? [search, apply]
+    : [apply, search];
+
+    if (event.target === edge) {
+    event.preventDefault();
+    wrapTo.focus();
     }
 });
 
