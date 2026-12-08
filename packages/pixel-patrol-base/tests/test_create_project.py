@@ -164,13 +164,19 @@ def test_output_written(mock_project_name: str, tmp_path: Path, files: list, exp
 
 def test_sanitize_failed_files_removes_base_from_path_and_error():
     raw = [{"path": "/data/project/img.tif", "error": f"corrupt: /data/project{os.sep}img.tif"}]
-    result = _sanitize_failed_files(raw, "/data/project")
+    result = _sanitize_failed_files(raw, Path("/data/project"))
     assert result[0]["path"] == "img.tif"
     assert "/data/project" not in result[0]["error"]
     assert "<base_path>/" in result[0]["error"]
 
 
+def test_sanitize_failed_files_ignores_a_root_base_dir():
+    raw = [{"path": "/data/img.tif", "error": "corrupt: /data/img.tif"}]
+    result = _sanitize_failed_files(raw, Path("/"))
+    assert result == raw
+
+
 def test_sanitize_failed_files_path_outside_base_left_unchanged():
     raw = [{"path": "/other/img.tif", "error": "error"}]
-    result = _sanitize_failed_files(raw, "/data/project")
+    result = _sanitize_failed_files(raw, Path("/data/project"))
     assert result[0]["path"] == "/other/img.tif"
