@@ -163,10 +163,11 @@ def test_output_written(mock_project_name: str, tmp_path: Path, files: list, exp
 
 
 def test_sanitize_failed_files_removes_base_from_path_and_error():
-    raw = [{"path": "/data/project/img.tif", "error": f"corrupt: /data/project{os.sep}img.tif"}]
-    result = _sanitize_failed_files(raw, Path("/data/project"))
+    base = Path("/data/project")
+    raw = [{"path": str(base / "img.tif"), "error": f"corrupt: {base}{os.sep}img.tif"}]  # as the OS spells the path
+    result = _sanitize_failed_files(raw, base)
     assert result[0]["path"] == "img.tif"
-    assert "/data/project" not in result[0]["error"]
+    assert str(base) not in result[0]["error"]
     assert "<base_path>/" in result[0]["error"]
 
 
