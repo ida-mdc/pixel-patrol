@@ -211,6 +211,49 @@ def test_dask_array_gives_same_result_as_numpy(proc):
 
 
 # ---------------------------------------------------------------------------
+# RGB-encoded masks
+# ---------------------------------------------------------------------------
+
+def test_rgb_mask_encoded_as_hex_color_ids(proc):
+    data = np.array([
+        [[0, 0, 0], [120, 200, 20]],
+        [[120, 200, 20], [120, 200, 20]],
+    ], dtype=np.uint8)
+
+    row = proc.run_chunk(_make_record(data, "YXS"))
+
+    assert row["label_count"] == 2
+    np.testing.assert_array_equal(row["label_ids"], [0, 0x78C814])
+    np.testing.assert_array_equal(row["label_areas"], [1, 3])
+
+
+def test_rgb_3d_mask(proc):
+    data = np.zeros((2, 2, 2, 3), dtype=np.uint8)
+    data[1] = [64, 0, 128]
+
+    row = proc.run_chunk(_make_record(data, "ZYXS"))
+
+    assert row["label_count"] == 2
+    np.testing.assert_array_equal(row["label_ids"], [0, 0x400080])
+    np.testing.assert_array_equal(row["label_areas"], [4, 4])
+
+
+@pytest.mark.parametrize("samples", [2, 4])
+def test_non_rgb_sample_axis_rejected(proc, samples):
+    data = np.zeros((2, 2, samples), dtype=np.uint8)
+
+    with pytest.raises(ValueError, match="must be RGB"):
+        proc.run_chunk(_make_record(data, "YXS"))
+
+
+def test_rgb_mask_non_uint8_rejected(proc):
+    data = np.zeros((2, 2, 3), dtype=np.uint16)
+
+    with pytest.raises(ValueError, match="must be uint8"):
+        proc.run_chunk(_make_record(data, "YXS"))
+
+
+# ---------------------------------------------------------------------------
 # get_aggregation
 # ---------------------------------------------------------------------------
 

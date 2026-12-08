@@ -50,6 +50,18 @@ def _single_chunk_agg(spec: RasterMetricSpec, rows: list) -> Any:
 # NumPy n-D backend
 # ---------------------------------------------------------------------------
 
+# TODO: support RGBA, non-uint8 RGB and RGB stored on channel axis C.
+def encode_rgb_colors_as_hex_color_ids(arr: np.ndarray, sample_axis: int) -> np.ndarray:
+    """Encode each RGB color as the integer value of its hex code, e.g. #400080 -> 0x400080."""
+    if arr.shape[sample_axis] != 3:
+        raise ValueError("Label masks with a sample axis S must be RGB (3 samples).")
+    if arr.dtype != np.uint8:
+        raise ValueError("RGB label masks must be uint8.")
+
+    r, g, b = np.moveaxis(arr, sample_axis, 0).astype(np.uint32)
+    return (r << 16) | (g << 8) | b
+
+
 def numpy_label_compute(arr: np.ndarray) -> Dict[str, Any]:
     """Compute basic size statistics for an integer label mask.
 
@@ -167,6 +179,9 @@ class LabelProcessor:
             if hasattr(record.data, "compute")
             else np.asarray(record.data)
         )
+
+        if "S" in record.dim_order:
+            chunk = encode_rgb_colors_as_hex_color_ids(chunk, record.dim_order.index("S"))
 
         return numpy_label_compute(chunk)
 
