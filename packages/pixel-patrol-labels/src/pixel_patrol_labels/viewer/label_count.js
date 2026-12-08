@@ -76,7 +76,7 @@ function buildTraces(ctx, rows) {
   ).map(trace => ({
     ...trace,
     hovertemplate:
-      'Distinct labels: %{x:d}<br>' +
+      'Distinct label IDs: %{x:d}<br>' +
       'Number of records: %{y:d}' +
       '<extra>%{fullData.name}</extra>',
   }));
@@ -180,8 +180,8 @@ function invariantRows(ctx, rows, stats) {
  */
 function invariantHeaders(ctx) {
   return ctx.groups.length > 1
-    ? ['Group', 'Distinct labels', 'Records']
-    : ['Distinct labels', 'Records'];
+    ? ['Group', 'Distinct label IDs', 'Records']
+    : ['Distinct label IDs', 'Records'];
 }
 
 /**
@@ -194,7 +194,7 @@ function buildLayout(ctx, stats, mini = false) {
     xaxis: integerAxis(
       mini
         ? 'Label count'
-        : 'Number of distinct labels',
+        : 'Number of distinct label IDs',
     ),
 
     yaxis: {

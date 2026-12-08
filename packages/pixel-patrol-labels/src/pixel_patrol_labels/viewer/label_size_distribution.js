@@ -1,7 +1,7 @@
 /**
  * Global label size distribution plugin.
  *
- * Displays the pooled size distribution of individual labels.
+ * Displays the pooled size distribution of label occurrences.
  * Selected label IDs can optionally be excluded.
  */
 
@@ -303,9 +303,15 @@ export default {
   required_inputs: ['label_areas', 'label_ids'],
 
   info: [
-    'Shows the pooled size distribution of individual labels.',
+    'Shows the pooled size distribution of label occurrences.',
     'Each label occurrence contributes one size value.',
+    'A label occurrence is one label ID in one mask.',
+    'Disconnected regions with the same ID in a mask are counted together.',
     'Sizes are measured in pixels or voxels.',
+    '',
+    '**Segmentation type**',
+    'For instance segmentation, label sizes usually represent individual object sizes.',
+    'For semantic segmentation, label sizes represent total class areas or volumes.',
     '',
     '**Display mode**',
     '- **Linear** – equally spaced size intervals.',
@@ -319,7 +325,7 @@ export default {
     'The number of bins can be adjusted from 5 to 100.',
     'The overview uses an adaptive bin count.',
     'Group histograms use shared bin boundaries.',
-    'If all labels have the same size, a table is shown instead.',
+    'If all label occurrences have the same size, a table is shown instead.',
   ].join('\n'),
 
   requires(schema) {
@@ -339,14 +345,14 @@ export default {
     if (stats.min === stats.max) {
       return (
         `All <strong>${stats.total.toLocaleString()}</strong> ` +
-        'labels have a size of ' +
+        'label occurrences have a size of ' +
         `<strong>${stats.min.toLocaleString()}</strong> ` +
         'pixels / voxels.'
       );
     }
 
     return (
-      `<strong>${stats.total.toLocaleString()}</strong> labels ` +
+      `<strong>${stats.total.toLocaleString()}</strong> label occurrences ` +
       'with sizes ranging from ' +
       `<strong>${stats.min.toLocaleString()}</strong> to ` +
       `<strong>${stats.max.toLocaleString()}</strong> ` +
@@ -364,7 +370,7 @@ export default {
     if (stats.min === stats.max) {
       ctx.plot.tilePreviewTable(
         container,
-        ['Label size', 'Labels'],
+        ['Label size', 'Label occurrences'],
         invariantRows(stats)
       );
 
