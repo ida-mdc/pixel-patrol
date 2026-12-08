@@ -39,7 +39,6 @@ function getStats(rows) {
   let min = Infinity;
   let max = -Infinity;
   let total = 0;
-  let maxFrequency = 0;
 
   for (const row of rows) {
     const count = Number(row.label_count);
@@ -48,10 +47,9 @@ function getStats(rows) {
     min = Math.min(min, count);
     max = Math.max(max, count);
     total += frequency;
-    maxFrequency = Math.max(maxFrequency, frequency);
   }
 
-  return { min, max, total, maxFrequency };
+  return { min, max, total };
 }
 
 /**
@@ -85,21 +83,65 @@ function buildTraces(ctx, rows) {
 }
 
 /**
- * Use integer ticks with adaptive spacing.
+ * Use integer tick labels; Plotly recalculates the spacing on zoom.
  */
-function integerAxis(title, min, max) {
-  const step = Math.max(
-    1,
-    Math.ceil((max - min) / 10)
-  );
-
+function integerAxis(title) {
   return {
     title,
     tickformat: 'd',
-    tickmode: 'linear',
-    tick0: 0,
-    dtick: step,
+    tickmode: 'auto',
+    nticks: 10,
   };
+}
+
+/**
+ * Switch to whole-number ticks when zoomed in to a few values.
+ *
+ * Ticks are reset before a double-click reset; otherwise Plotly would
+ * briefly draw the full range with one tick per value.
+ */
+function keepIntegerTicksOnZoom(plot) {
+  const autoTicks = {
+    'xaxis.tickmode': 'auto',
+    'yaxis.tickmode': 'auto',
+  };
+
+  plot.on('plotly_doubleclick', () => {
+    Plotly.relayout(plot, autoTicks);
+  });
+
+  plot.on('plotly_relayout', event => {
+    const update = {};
+
+    for (const axis of ['xaxis', 'yaxis']) {
+      const zoomed =
+        `${axis}.range[0]` in event ||
+        `${axis}.autorange` in event;
+
+      if (!zoomed) {
+        continue;
+      }
+
+      const [start, end] = plot.layout[axis].range;
+      const tickmode = end - start <= 10 ? 'linear' : 'auto';
+
+      if (plot.layout[axis].tickmode === tickmode) {
+        continue;
+      }
+
+      Object.assign(update, tickmode === 'linear'
+        ? {
+          [`${axis}.tickmode`]: 'linear',
+          [`${axis}.tick0`]: 0,
+          [`${axis}.dtick`]: 1,
+        }
+        : { [`${axis}.tickmode`]: 'auto' });
+    }
+
+    if (Object.keys(update).length) {
+      Plotly.relayout(plot, update);
+    }
+  });
 }
 
 /**
@@ -153,16 +195,10 @@ function buildLayout(ctx, stats, mini = false) {
       mini
         ? 'Label count'
         : 'Number of distinct labels',
-      stats.min,
-      stats.max
     ),
 
     yaxis: {
-      ...integerAxis(
-        mini ? '' : 'Number of records',
-        0,
-        stats.maxFrequency
-      ),
+      ...integerAxis(mini ? '' : 'Number of records'),
       rangemode: 'tozero',
       showticklabels: !mini,
     },
@@ -205,11 +241,15 @@ function renderDistribution(container, ctx, rows) {
   }
 
   // Reuse PixelPatrol's standard plot rendering.
-  return ctx.plot.append(
+  const plot = ctx.plot.append(
     container,
     buildTraces(ctx, rows),
     buildLayout(ctx, stats)
   );
+
+  keepIntegerTicksOnZoom(plot);
+
+  return plot;
 }
 
 
