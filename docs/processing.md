@@ -1,18 +1,16 @@
 # Processing
 
-Processing is the step where PixelPatrol scans your images and produces a `.parquet` table. The [Quickstart](index.md) covers the basic command; this page goes deeper into project configuration, loaders, conditions, and performance tuning.
+Processing scans your images and writes a `.parquet` table. See [Quickstart](index.md) for the basic command, or [CLI reference](cli.md#pixel-patrol-process) for every flag.
 
 ---
 
 ## Project configuration
 
-A project requires a **base directory** and an **output path**. A **loader** is technically optional but essential for extracting anything beyond basic file info. Optionally you can also set **paths** (conditions), a **name**, a **description**, and a **flavor** label.
+Every run needs a **base directory** and an **output path**. Add `--loader` to read image data (otherwise only basic file info is collected), and optionally `-p` paths (conditions), `--name`, `--description`, and `--flavor`.
 
 ### Base directory and paths
 
-The base directory is the root folder that contains your images. By default, all supported files within it - including those in subdirectories - are scanned and processed together.
-
-If you specify paths with `-p`, only those directories are processed. Paths can be anywhere within the base directory - immediate subdirectories or deeper - and each one becomes an initial grouping condition in the interactive report. You can always regroup interactively in the viewer.
+By default, every supported file under the base directory (including subdirectories) is processed. Pass `-p` to process only specific subdirectories — each becomes a default group in the viewer (you can regroup interactively later):
 
 ```
 my-dataset/
@@ -34,13 +32,9 @@ Paths are relative to the base directory, or can be absolute.
 
 ## Loaders
 
-Loaders are responsible for opening image files and reading their metadata - they determine which file formats are supported. Each piece of image metadata a loader extracts becomes a column in the parquet (e.g. `dtype`, pixel size, dimension sizes, acquisition metadata, ...). If multiple loaders support the same format, the metadata they extract may differ, so it is worth choosing the one best suited to your format.
+Loaders open image files and extract metadata (`dtype`, `dim_order`, pixel sizes, acquisition fields, ...). Without a loader, only filesystem metadata is collected. Multi-image container formats emit one set of rows per sub-image, identified by `child_id`.
 
-Without a loader, only file-system metadata is collected (`name`, `file_extension`, `size_bytes`, `path`, ...).
-
-Some loaders support **container files** - single files that hold multiple images. Each sub-image in a container generates its own rows in the parquet, identified by a `child_id` column.
-
-All loaders available when pixel-patrol is installed:
+Installed with `pixel-patrol`:
 
 | Loader ID | What it reads | Package |
 |---|---|---|
@@ -67,22 +61,12 @@ pixel-patrol process my-data/ -o results.parquet --loader bioio -e tif -e nd2 -e
 
 ## Processors
 
-Processors compute information from the loaded image data and add one or more columns to the parquet - pixel statistics, histograms, quality scores, thumbnails, and more. All installed processors run by default.
-
-To run only specific processors:
+Processors compute metrics from loaded pixel data and add columns to the table. All installed processors run by default; filter them with `--processors-include` or `--processors-exclude` (include takes precedence):
 
 ```bash
 pixel-patrol process my-data/ -o results.parquet --processors-include raster-basic --processors-include thumbnail
-```
-
-To skip specific processors:
-
-```bash
 pixel-patrol process my-data/ -o results.parquet --processors-exclude raster-quality
 ```
-
-!!! note
-    `--processors-include` takes precedence; if set, `--processors-exclude` is ignored.
 
 ### Available processors
 
@@ -98,11 +82,8 @@ Additional processors are available in the [GitHub repository](https://github.co
 
 ### How processors see the image
 
-Processors fall into two categories that determine what data they receive:
-
-- **Leaf processors** (`raster-basic`, `raster-histogram`, `raster-quality`) run on individual **leaf blocks** - the smallest spatial unit, by default one 2D plane at a time (one Z slice, one channel, etc.). Their results are aggregated up into the full-image summary (`obs_level=0`). The leaf block shape (CLI arg: `--slice-size`) sets the block size per dimension.
-
-- **Memory processors** (`thumbnail`) run once per **memory chunk**. For images that fit the task size, the memory chunk is the full image. For larger images, the results are assembled before writing the table. Memory processors always produce a result at `obs_level=0`.
+- **Leaf processors** (`raster-basic`, `raster-histogram`, `raster-quality`) run per **leaf block** (by default one 2D plane: one Z/T/C slice) and roll up to `obs_level=0`. Control block sizes with `--slice-size`.
+- **Memory processors** (`thumbnail`) run per **memory chunk** (the full image if it fits in RAM; assembled across chunks if split) and write to `obs_level=0`.
 
 ---
 
@@ -178,7 +159,7 @@ api.process_files(project, omit_base_dir=True)
 
 ## Parallelism
 
-Processing runs in parallel using Dask workers. On a local machine (laptop or workstation), PixelPatrol auto-detects an appropriate number of worker processes based on available CPUs and RAM. On an HPC cluster you connect to an existing Dask scheduler instead and workers are whatever the cluster provides.
+Processing runs in parallel via Dask. Locally, PixelPatrol picks worker count from available CPUs and RAM; override with `--max-workers` (`--max-workers 1` for single-process debugging):
 
 ```bash
 # Override the default worker count:
@@ -220,53 +201,16 @@ Everything before `--` controls the SLURM cluster (number of jobs, cores per job
 
 ---
 
-## Task sizing
+## Task sizing & tuning
 
-PixelPatrol groups work into Dask tasks. Three kinds of task exist, each with its own sizing logic:
+Work is grouped into **batch tasks** (small files together), **memory-chunk tasks** (large images split when uncompressed size exceeds `mb_per_worker / 8`), and **container tasks** (batches of sub-images).
 
-- **Batch tasks** - many small files are grouped into one task to reduce scheduling overhead.
-- **Memory chunk tasks** - a single large file (whose uncompressed size exceeds 1/8 of `mb_per_worker`) is split into spatial sub-regions, each processed as a separate task. Results are assembled before writing.
-- **Container tasks** - sub-images from a container file are batched into tasks, again bounded by 1/8 of `mb_per_worker`.
+- `--mb-per-worker` (default `4096`): increase (e.g. `16384`) to keep large images whole or avoid worker memory restarts; decrease (e.g. `1024`) for more parallel workers on small images. On a cluster, don't exceed worker memory.
+- `--max-images-per-task`: smaller values create more, smaller tasks.
+- `--parquet-row-group-size`: smaller row groups speed up thumbnail loading in the viewer.
+- `--log-file`: writes a debug log next to the output parquet.
 
-### `--mb-per-worker`
-
-The default suits most data. Task sizes follow from it; the factor 8 leaves room for processing copies and decompression.
-
-- **Increase** (e.g. `--mb-per-worker 16384`) - keeps large images whole, and helps if workers keep pausing or restarting on memory.
-- **Decrease** (e.g. `--mb-per-worker 1024`) - more parallel workers when RAM is the limit and images are small.
-
-On an existing cluster, worker memory is set on the cluster (e.g. SLURM `--memory`). Setting this above it can make workers run out of memory.
-
-### `--max-images-per-task`
-
-Smaller values give smaller, more frequent tasks:
-
-```bash
-pixel-patrol process my-data/ -o results.parquet --mb-per-worker 2048 --max-images-per-task 50
-```
-
-
----
-
-## Output options
-
-Every option, including `--rows-per-part`, is described in the [CLI reference](cli.md#pixel-patrol-process).
-
-### `--parquet-row-group-size`
-
-Smaller row groups speed up thumbnail loading in the viewer:
-
-```bash
-pixel-patrol process my-data/ -o results.parquet --parquet-row-group-size 512
-```
-
-### `--log-file`
-
-Write a debug log alongside the output parquet for troubleshooting:
-
-```bash
-pixel-patrol process my-data/ -o results.parquet --log-file
-```
+See the [CLI reference](cli.md#pixel-patrol-process) for all flags (including `--rows-per-part`).
 
 ---
 

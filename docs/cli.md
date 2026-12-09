@@ -56,7 +56,7 @@ pixel-patrol view PARQUET_FILE [OPTIONS]
 |---|---|---|
 | `--port N` | 8052 | Port for the local server. |
 | `--no-browser` | off | Start the server without opening the browser. |
-| `--group-by COL` | `path` | Column to group by on first load. Each distinct value becomes a group with its own color. |
+| `--group-by COL` | auto | Column to group by on first load (`imported_path_short` when `-p` paths were used, else `name` for ≤4 files). |
 | `--filter-col COL` | | Column to filter on. |
 | `--filter-op OP` | | Filter operation: `eq`, `in`, `gt`, `lt`, `ge`, `le`, `contains`, `not_contains`. |
 | `--filter-val VAL` | | Filter value. |
@@ -100,7 +100,7 @@ pixel-patrol build-viewer-html -o site/
 ```
 
 !!! warning
-    The static viewer runs entirely in the browser and may not be able to load parquet files larger than a few GB. For large tables use `pixel-patrol view` instead, which is backed by a local Python server with native DuckDB.
+    Static viewers run in browser memory (DuckDB WASM) and may fail on `.parquet` files larger than a few GB. Use `pixel-patrol view` for large tables.
 
 ---
 
