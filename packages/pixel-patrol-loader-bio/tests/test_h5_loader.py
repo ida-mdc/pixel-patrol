@@ -248,6 +248,16 @@ def test_imaris_uses_only_full_resolution_and_extracts_metadata(imaris_h5: Path,
     assert record.meta["excitation_wavelengths"] == ["405 nm", "488 nm"]
 
 
+def test_imaris_without_wavelengths_has_no_wavelength_columns(imaris_h5: Path, loader):
+    with h5py.File(imaris_h5, "r+") as f:
+        for channel in range(2):
+            del f[f"DataSetInfo/Channel {channel}"].attrs["LSMEmissionWavelength"]
+            del f[f"DataSetInfo/Channel {channel}"].attrs["LSMExcitationWavelength"]
+    meta = loader.load(imaris_h5).meta
+    assert "emission_wavelengths" not in meta and "excitation_wavelengths" not in meta
+    assert meta["channel_names"] == ["DAPI", "GFP"]
+
+
 @pytest.fixture
 def imaris_padded_h5(tmp_path: Path) -> Path:
     """Imaris file whose on-disk dataset is padded past the declared X/Y/Z image size."""

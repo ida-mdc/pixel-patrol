@@ -373,11 +373,13 @@ def _imaris_metadata(h5: h5py.File, grid: List[List[str]], zyx_shape: Tuple[int,
         "h5_dataset_path": f"/{_IMARIS_DATASET}/{_IMARIS_LEVEL}",
         "dim_order": _IMARIS_DIM_ORDER,
         "channel_names": _imaris_channel_names(h5, n_channels),
-        "emission_wavelengths": _imaris_channel_attr_list(h5, n_channels, "LSMEmissionWavelength"),
-        "excitation_wavelengths": _imaris_channel_attr_list(h5, n_channels, "LSMExcitationWavelength"),
         "imaris_format_version": _attr_text(h5, "ImarisVersion"),
         "h5_attributes": _read_attrs(h5),
     }
+    for key, attr in (("emission_wavelengths", "LSMEmissionWavelength"), ("excitation_wavelengths", "LSMExcitationWavelength")):
+        values = _imaris_channel_attr_list(h5, n_channels, attr)
+        if any(v is not None for v in values):   # a list of nulls holds nothing and cannot be written to parquet
+            meta[key] = values
     meta.update(_imaris_spatial_metadata(h5, zyx_shape))
     return meta
 
