@@ -133,6 +133,7 @@ def test_load_single_file_metadata(tmp_path, loader):
     assert rec.meta["pixel_size_X"] == pytest.approx(1.0)
     assert rec.meta["pixel_size_Y"] == pytest.approx(1.0)
     assert rec.meta["pixel_size_Z"] == pytest.approx(1.0)
+    assert rec.meta["pixel_size_unit"] == "mm"
 
 
 def test_is_folder_supported(tmp_path, loader):
