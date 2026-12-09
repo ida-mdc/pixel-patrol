@@ -2,11 +2,14 @@ import logging
 from datetime import datetime
 from pathlib import Path
 from typing import Union, Iterable, List, Optional, Callable, Set, Dict
+from pixel_patrol_base.config import SPRITE_SIZE
 from pixel_patrol_base.core.project import Project
 from pixel_patrol_base.core.processing_config import ProcessingConfig
 from pixel_patrol_base.core.project_metadata import ProjectMetadata
 from pixel_patrol_base.exceptions import UserFileNotFoundError, UserValueError
 from pixel_patrol_base.io.parquet_io import load_parquet
+from pixel_patrol_base.plugin_registry import discover_loader, discover_processor_plugins
+from pixel_patrol_base.plugins.processors.slice_views_processor import SliceViewsProcessor
 from pixel_patrol_base.viewer_pages import build_single_file_viewer_html, build_github_pages_site
 from pixel_patrol_base.viewer_server import serve_viewer
 
@@ -168,6 +171,59 @@ def view(
         is_show_significance=is_show_significance,
         palette=palette,
     )
+
+
+_MIN_TILE = SPRITE_SIZE   # a tile is never smaller than the pictures kept of the telling ones
+_MIN_TILES_PER_SIDE = 3  # a smaller image is not tiled: a grid of one or two squares says nothing about it
+_MAX_STACK_BLOCKS = 64   # the planes of a stack are measured in at most this many blocks in all ...
+_MAX_MEASUREMENTS = 20_000   # ... and fewer when tiles x blocks x channels would be more measurements than this: every one is a row, and a few minutes of work
+
+
+def single_image_slicing(image: Union[str, Path], loader: str, grid: int = 32) -> Dict[str, int]:
+    """Slice sizes for processing ONE image: about ``grid`` X/Y tiles along the long side, each at least _MIN_TILE pixels across (none when X or Y would get fewer than _MIN_TILES_PER_SIDE), channels one at a time,
+    and the stack axes cut so that together they make at most _MAX_STACK_BLOCKS blocks, fewer for an image with so many tiles and channels that every tile-and-block pair would be more than _MAX_MEASUREMENTS measurements."""
+    info = discover_loader(loader).read_header(Path(image))
+    sizes = dict(zip(info.dim_order.upper(), info.shape))
+    long_side = max(sizes["X"], sizes["Y"])
+    tile = max(_MIN_TILE, -(-long_side // grid))
+    slicing = {"X": tile, "Y": tile} if min(sizes["X"], sizes["Y"]) // tile >= _MIN_TILES_PER_SIDE else {}
+    stack = [axis for axis in sizes if axis not in "XYC" and sizes[axis] > 1]
+    tiles = -(-sizes["X"] // tile) * -(-sizes["Y"] // tile) if slicing else 1
+    blocks = max(1, min(_MAX_STACK_BLOCKS, _MAX_MEASUREMENTS // (tiles * sizes.get("C", 1))))
+    per_axis = next(k for k in range(blocks, 0, -1) if k ** len(stack) <= blocks) if stack else 1
+    for axis in stack:
+        if sizes[axis] > per_axis:
+            slicing[axis] = -(-sizes[axis] // per_axis)
+    return slicing
+
+
+def _single_image_processors(included: Optional[Set[str]], excluded: Optional[Set[str]]) -> Set[str]:
+    """What a single image runs: what would run anyway, plus the opt-in processor that keeps its previews, less what is excluded."""
+    known = {p.NAME: p for p in discover_processor_plugins()}
+    unknown = set(excluded or ()) - set(known)
+    if unknown:
+        raise UserValueError(f"Unknown processor(s): {', '.join(sorted(unknown))}. Available: {', '.join(sorted(known))}")
+    previews = {SliceViewsProcessor.NAME}
+    chosen = set(included) if included else {n for n, p in known.items() if not getattr(p, "OPT_IN", False)}
+    return (chosen | previews) - set(excluded or ())
+
+
+def process_image(project: Project, image: Union[str, Path], slice_size: Optional[Dict[str, int]] = None,
+                  processors_included: Optional[Set[str]] = None, processors_excluded: Optional[Set[str]] = None,
+                  **process_kwargs) -> Project:
+    """
+    Process ONE image in detail and write the .parquet table, so the report can show that image on its own.
+
+    The image is cut into tiles (and long stack axes into blocks) with `single_image_slicing`, unless `slice_size` says otherwise, and keeps
+    the previews the one-image report shows (slice views) next to the processors that would run anyway.
+    Every other argument is the one of `process_files`. The project needs a loader.
+    """
+    if project.loader is None:
+        raise UserValueError("Processing a single image needs a loader.")
+    project.paths = [Path(image)]                      # the image itself, not the folder around it
+    slice_size = slice_size or single_image_slicing(image, project.loader.NAME)
+    return process_files(project, slice_size=slice_size, processors_included=_single_image_processors(processors_included, processors_excluded),
+                         processors_excluded=None, **process_kwargs)
 
 
 def build_viewer(

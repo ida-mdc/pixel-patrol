@@ -41,8 +41,9 @@ class ProcessArg:
 PROCESS_ARGS = [
     # ── Basics ──
     ProcessArg("base_directory", argument=True, required=True,
-               type=click.Path(exists=True, file_okay=False, dir_okay=True, readable=True, path_type=Path),
-               help="Root folder containing your dataset."),
+               type=click.Path(exists=True, file_okay=True, dir_okay=True, readable=True, path_type=Path),
+               help="Root folder containing your dataset, or one image file: that image is sliced into tiles "
+                    "and the report is built for it alone."),
     ProcessArg("output", flags=("--output", "-o"), metavar="PATH", required=True,
                type=click.Path(exists=False, file_okay=True, dir_okay=False, writable=True, path_type=Path),
                help="Path for the output parquet file (e.g., my_project.parquet)."),
