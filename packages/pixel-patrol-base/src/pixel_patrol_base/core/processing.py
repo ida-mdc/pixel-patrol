@@ -885,11 +885,16 @@ def _is_blob_dtype(dtype) -> bool:
     return dtype == pl.Binary or isinstance(dtype, (pl.List, pl.Array))
 
 
+def _is_null_list(dtype: Any) -> bool:
+    """A list whose elements are all null (polars types it List(Null)): it holds nothing, and Arrow cannot cast it once it spans chunks."""
+    return isinstance(dtype, (pl.List, pl.Array)) and dtype.inner == pl.Null
+
+
 def _post_process(df: pl.DataFrame) -> pl.DataFrame:
     """Final cleanup applied once to the fully combined DataFrame.
 
     1. Mark sub-image rows: where child_id is present and non-null, set type="sub_file".
-    2. Drop all-null columns.
+    2. Drop all-null columns (and lists of nulls).
     3. Shrink integer dtypes (except size_bytes); downcast float64 → float32.
     4. Reorder: obs_level → dim_* → scalar columns → blob columns.
     """
@@ -903,7 +908,7 @@ def _post_process(df: pl.DataFrame) -> pl.DataFrame:
         )
 
     # Drop all-null columns
-    df = df.select([c for c in df.columns if df[c].null_count() < len(df)])
+    df = df.select([c for c in df.columns if df[c].null_count() < len(df) and not _is_null_list(df.schema[c])])
 
     # Dtype shrink / downcast; fixed-size list promotion for known fixed-width columns.
     casts = []
@@ -1398,7 +1403,7 @@ def save_parquet_from_parts(
     unified      = pl.concat(empty_frames, how="diagonal_relaxed")
 
     # ── Step 2: drop all-null columns (from stats, no data read) ──
-    drop = _null_columns_from_stats(parts)
+    drop = _null_columns_from_stats(parts) | {c for c, dtype in unified.schema.items() if _is_null_list(dtype)}
     keep = [c for c in unified.columns if c not in drop]
     unified = unified.select(keep)
 
