@@ -2,11 +2,11 @@
 
 PixelPatrol is designed to be extended. You can add custom loaders, processors, and viewer widgets as standalone Python packages - no fork required.
 
-[`pixel-patrol-example-extension`](https://github.com/ida-mdc/pixel-patrol-example-extension) is a complete, working template - "Pixel HAI Watch", which reads `.parquet` tables as if they were tiny snapshots from a deep-sea shark camera. It implements:
+[`pixel-patrol-example-extension`](https://github.com/ida-mdc/pixel-patrol-example-extension) is a complete, working template (`pixel-patrol-tomato`) using a tiny synthetic **Tomato Harvest** dataset. It implements:
 
-- A custom **loader** (reads `.parquet` tables as pixel grids, with fake image metadata - which ocean depth zone the snapshot was taken in)
-- A custom **processor** (counts the bioluminescent "glows" in each patch)
-- Two JavaScript **viewer widgets** (one for the loader's metadata, one for the processor's metric)
+- A custom **loader** (reads RGB `.npz` images and `season` metadata)
+- A custom **processor** (counts unripe, midripe, and ripe tomato pixels)
+- Two JavaScript **viewer widgets** (tomato coverage with a warning, and ripeness by season)
 
 A loader, a processor, and a viewer widget are independent pieces - ship just the one you need and skip the rest. Use the example as a starting point: copy it, update the `pyproject.toml` metadata, and replace the example identifiers with your own.
 
@@ -85,7 +85,7 @@ See [`pixel-patrol-example-extension`](https://github.com/ida-mdc/pixel-patrol-e
 
 If you want to visualize interactive report data in the browser - your own extension's columns or anyone else's - write a viewer widget. A viewer plugin is a small JavaScript module that renders a custom widget in the viewer's sidebar, with full access to the interactive report's data through an in-browser DuckDB instance (the table is always called `pp_data`). Plugins are declared in an `extension.json` manifest, and the `pixel_patrol.viewer_extensions` entry point in `pyproject.toml` points to the directory containing it.
 
-**Option A - explicit list** (recommended for published extensions): list every plugin file by name. Clear and predictable.
+**Option A - explicit list** (recommended; required for static hosting like GitHub Pages):
 
 ```json
 {
@@ -94,7 +94,7 @@ If you want to visualize interactive report data in the browser - your own exten
 }
 ```
 
-**Option B - auto-detect** (convenient during development): set `"auto_detect": true` and every file matching `plugin_*.js` in the directory is loaded automatically, sorted alphabetically. No list to maintain.
+**Option B - auto-detect** (local Python server only; loads every `plugin_*.js` in the directory):
 
 ```json
 {
@@ -106,15 +106,14 @@ If you want to visualize interactive report data in the browser - your own exten
 Each plugin's `render(container, ctx)` method receives a `ctx` object - the render context - which gives it everything it needs to query data and respond to the viewer's current state:
 
 - `ctx.queryRows(sql)` - run a DuckDB query, returns plain JS objects
-- `ctx.where` - SQL WHERE clause for the active filter (or `''`) - append with `AND` if you have your own conditions
-- `ctx.schema` - available columns, grouped by type (`metricCols`, `groupCols`, `allCols`, ...)
-- `ctx.state` - current viewer state: active group column, filter, selected dimensions
-- `ctx.colorMap` - maps group values to hex colors from the active palette
-- `ctx.groups` - distinct values of the active group column
+- `ctx.where` / `ctx.sql` - active filter SQL clause and query helpers (`andWhere`, `groupExpr`, ...)
+- `ctx.schema` - available columns (`metricCols`, `groupCols`, `allCols`, ...)
+- `ctx.state` - current viewer state (active group, filter, palette, dimensions)
+- `ctx.colorMap` / `ctx.groups` - active group values and their palette colors
 - `ctx.totalRows` / `ctx.filteredCount` - row counts
-- `ctx.plot` - plotting/DOM helpers (`appendMini`, `setScopeBadge`, `niceName`, ...)
+- `ctx.plot` - plotting and DOM helpers (`append`, `appendMany`, `appendMini`, `prependWarning`, ...)
 
-To show your widget correctly in Overview mode (the default tile-gallery view), also define `overviewMessage(ctx)` and `overviewPlot(container, ctx)` - a short summary sentence and a small preview plot shown on the widget's tile. Both are optional.
+Optional plugin fields: set `info` for a short card description, and define `overviewMessage(ctx)` (string or `{ text, warning: true }`) and `overviewPlot(container, ctx)` for Overview mode tiles.
 
 An optional `scope: 'file' | 'image' | 'slice'` field on the plugin declares what one datapoint represents, shown as a badge on the card. If a runtime control (e.g. a "Slice by" toggle, or a pinned dimension) changes that at render time, call `ctx.plot.setScopeBadge(el, scope)` to keep the badge honest - Card-local toggles do not reach the tile (collapsing it does not re-run `render()`), so `overviewPlot` should show the base scope. Dimensions pinned in the sidebar (`ctx.sql.pinnedDims()`) are different: they should move the tile and the card to the same slice.
 

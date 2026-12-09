@@ -8,7 +8,7 @@ PixelPatrol is built to be extended - without forking it. An **extension** is a 
 
 All three are optional, and one package can mix and match freely. The contracts for each (`PixelPatrolLoader`, `PixelPatrolProcessor`, the plugin object shape) are defined as [`typing.Protocol`](https://docs.python.org/3/library/typing.html#typing.Protocol)s in `pixel_patrol_base.core.contracts`, not base classes - your classes just need to match the expected shape (the right `NAME`, methods, attributes, ...), with no import or inheritance from `pixel_patrol_base` required. That's what keeps extensions standalone, decoupled packages.
 
-This page walks through all three pieces using **[Pixel HAI Watch](https://github.com/ida-mdc/pixel-patrol-example-extension)** - a complete, working, slightly playful standalone example. Its twist: there are no real images. `.parquet` *tables* are read as if they were tiny snapshots from a deep-sea shark camera - each table's numeric columns become a pixel grid, and a key/value pair tucked into the file's metadata stands in for the kind of instrument metadata real loaders extract (channel names, pixel sizes, acquisition stamps, ...). Every snippet below is taken directly from it - clone [pixel-patrol-example-extension](https://github.com/ida-mdc/pixel-patrol-example-extension) alongside this page and follow along.
+This page walks through all three pieces using **[pixel-patrol-example-extension](https://github.com/ida-mdc/pixel-patrol-example-extension)** (`pixel-patrol-tomato`) - a minimal standalone template built around synthetic tomato-plant RGB `.npz` images and `season` metadata. Clone it alongside this page and follow along.
 
 ---
 
@@ -56,16 +56,16 @@ This page walks through all three pieces using **[Pixel HAI Watch](https://githu
 </div>
 <div class="wc-body">
 
-<p>Any extension is a regular, installable Python package. Here's Pixel HAI Watch's layout - the role of each file is the blueprint for your own:</p>
+<p>Any extension is a regular, installable Python package. Here's the example layout:</p>
 
-<pre class="wiz-code-pre">pixel_patrol_hai_watch/
-├── my_loader.py             custom loader      - reads .parquet "dive patches"
-├── my_processor.py          custom processor   - counts the glows in each patch
-├── plugin_registry.py       registers loader, processor, and viewer extension
+<pre class="wiz-code-pre">pixel_patrol_tomato/
+├── tomato_npz_loader.py          custom loader    - reads RGB .npz files &amp; season metadata
+├── tomato_ripeness_processor.py  custom processor - counts unripe, midripe &amp; ripe pixels
+├── plugin_registry.py            registers loader, processor, and viewer extension
 └── viewer/
-    ├── extension.json                manifest listing the viewer plugins
-    ├── plugin_dives_logged.js        metadata widget    - dives logged, by depth zone &amp; site
-    └── plugin_glow_by_depth.js       image-data widget  - glow sightings, by depth zone</pre>
+    ├── extension.json                    manifest listing the viewer plugins
+    ├── plugin_tomato_pixel_count.js      tomato coverage by season (with warning)
+    └── plugin_tomato_ripeness.js         ripeness shares by season</pre>
 
 <p>PixelPatrol finds all of this through Python <strong>entry points</strong>: three optional groups in <code>pyproject.toml</code>, each pointing at a function in your <code>plugin_registry</code> module.</p>
 
@@ -138,59 +138,53 @@ def get_viewer_extension_dir():
 </tbody>
 </table>
 
-<p><code>SharkCamLoader</code> (<code>NAME = "shark-cam"</code>) reads each table with <code>pyarrow.parquet</code>, stacks its columns into a 2-D array, decodes one field out of the schema metadata, and wraps it all with <code>record_from(...)</code>:</p>
+<p><code>TomatoLoader</code> (<code>NAME = "tomato"</code>) reads only the <code>.npy</code> header in <code>read_header()</code> (no pixels loaded) and returns an RGB <code>Record</code> with <code>season</code> metadata in <code>load()</code>:</p>
 
 ```python
-class SharkCamLoader:
-    NAME = "shark-cam"
+class TomatoLoader:
+    NAME = "tomato"
+    DESCRIPTION = "Reads tomato RGB images and season metadata from NPZ files."
 
-    SUPPORTED_EXTENSIONS = {"parquet"}
+    SUPPORTED_EXTENSIONS = {"npz"}
     FOLDER_EXTENSIONS    = set()
     CONTAINER_EXTENSIONS = set()
 
-    DESCRIPTION = "Loads SharkCam dive-patch parquet files."
-
-    OUTPUT_SCHEMA              = {"depth_zone": str}
-    OUTPUT_SCHEMA_DESCRIPTIONS = {"depth_zone": "Ocean depth zone of the dive patch."}
+    OUTPUT_SCHEMA              = {"season": str}
     OUTPUT_SCHEMA_PATTERNS     = []
+    OUTPUT_SCHEMA_DESCRIPTIONS = {"season": "Season associated with the tomato image."}
 
     def is_folder_supported(self, path):
         return False
 
     def read_header(self, file_path):
-        meta = pq.ParquetFile(file_path).metadata
-        return FileInfo(shape=(meta.num_rows, meta.num_columns), dtype=np.uint8, dim_order=("Y", "X"))
+        # Read only the .npy header - no pixels loaded (keeps scanning & chunk planning fast).
+        with zipfile.ZipFile(file_path) as zf, zf.open("image.npy") as f:
+            version = npy_format.read_magic(f)
+            read_hdr = (
+                npy_format.read_array_header_1_0
+                if version == (1, 0)
+                else npy_format.read_array_header_2_0
+            )
+            shape, _, dtype = read_hdr(f)
+        return FileInfo(shape=shape, dtype=dtype, dim_order="YXC")
 
     def load(self, file_path):
-        table = pq.read_table(file_path)
+        with np.load(file_path, allow_pickle=False) as data:
+            pixels = data["image"]
+            season = str(data["season"].item())
 
-        # Each column is one pixel column (X); stacking them rebuilds the YX grid.
-        columns = [table.column(name).to_numpy(zero_copy_only=False) for name in table.column_names]
-        pixels = np.column_stack(columns).astype(np.uint8)
-
-        raw_meta = table.schema.metadata or {}
-        log_entry = {k.decode(): v.decode() for k, v in raw_meta.items()}
-        meta = {
-            "depth_zone": log_entry.get("depth_zone", "unknown"),
-            "dim_order":  "YX",
-        }
+        meta = {"season": season, "dim_order": "YXC", "channel_names": ["R", "G", "B"]}
         return record_from(pixels, meta, kind="intensity")
 
     def load_range(self, file_path, start, stop):
-        raise NotImplementedError("shark-cam is not a container format")
+        raise NotImplementedError("tomato is not a container format")
 ```
 
-<details class="wc-how">
-<summary>🔬 How a parquet table becomes a "dive patch"</summary>
-<div>Each file holds a small grid of <code>uint8</code> columns - read column-by-column and stacked side by side, the table <em>is</em> the pixel grid (rows → Y, columns → X). The playful field, <code>depth_zone</code> (sunlit/twilight/midnight/abyss - which layer of the ocean the snapshot was taken in), is decoded straight out of <code>table.schema.metadata</code> - exactly the slot real formats (OME-XML in TIFFs, EXIF in JPEGs, ...) use to carry instrument and acquisition info.</div>
-</details>
-
 <div class="wc-flags">
-<div class="wc-flag wc-flag-green"><span class="fi">✅</span><div>Declaring <code>kind="intensity"</code> and <code>dim_order="YX"</code> is what makes the <em>built-in</em> processors (basic metrics, histogram, thumbnail) pick the patches up automatically, right alongside your custom one. To a PixelPatrol pipeline, a "dive patch" parquet table behaves just like any other 2-D image - that's the whole point of the exercise.</div></div>
-<div class="wc-flag wc-flag-blue"><span class="fi">💡</span><div><code>read_header</code> is called for every file during the initial scan and must stay cheap - it's your chance to report shape, dtype, and dimension order without paying the cost of loading pixel data.</div></div>
-<div class="wc-flag wc-flag-red"><span class="fi">⚠️</span><div><strong>Set <code>dim_order</code> in both <code>read_header</code> and <code>load</code> - they are independent.</strong> The <code>dim_order</code> you pass to <code>FileInfo</code> in <code>read_header</code> is used only for task planning and is never carried into the record that <code>load</code> returns. You must also include <code>dim_order</code> in the metadata dict passed to <code>record_from()</code>. For spatial images it must contain at least <code>X</code> or <code>Y</code> (usually both) - without them the pipeline falls back to generic dim names and processes every pixel as a separate leaf block, which produces wrong results by default. If your format uses different axis names, map them to the canonical labels before passing them in: <code>H</code> / <code>height</code> → <code>Y</code>, <code>W</code> / <code>width</code> → <code>X</code>, rows → <code>Y</code>, columns → <code>X</code>. If both methods use the same logic to determine dim_order, extract a shared helper rather than duplicating it.</div></div>
-<div class="wc-flag wc-flag-blue"><span class="fi">💡</span><div><code>dim_order</code> is the only metadata field that must be correct. <code>shape</code>/<code>dtype</code> are always derived from the pixel array, not from <code>meta</code>. The pipeline also overwrites <code>ndim</code>, <code>num_pixels</code>, <code>size_&lt;axis&gt;</code>, <code>dim_&lt;axis&gt;</code>, and the filesystem columns (<code>path</code>, <code>name</code>, <code>type</code>, <code>parent&lt;N&gt;</code>, <code>depth</code>, <code>size_bytes</code>, <code>file_extension</code>, <code>modification_date</code>, <code>imported_path</code>, <code>common_base</code>, <code>child_id</code>) - don't bother setting these. <code>OUTPUT_SCHEMA</code> itself is documentation only: any other field in <code>meta</code> reaches the table whether or not it's declared there, so a loader can pass through metadata it doesn't fully understand.</div></div>
-<div class="wc-flag wc-flag-blue"><span class="fi">💡</span><div>To signal that a <code>C</code> dim holds RGB data, set <code>channel_names</code> in <code>meta</code> to a list of names like <code>["Red", "Green", "Blue"]</code> - <code>record_from()</code> picks this up and adds an <code>rgb:C</code> capability automatically, which processors (e.g. thumbnail) use to process the channels as RGB.</div></div>
+<div class="wc-flag wc-flag-green"><span class="fi">✅</span><div><code>kind="intensity"</code> lets built-in processors (stats, histogram, thumbnail) run automatically, and <code>channel_names=["R", "G", "B"]</code> tells <code>record_from()</code> to tag the record with <code>rgb:C</code>.</div></div>
+<div class="wc-flag wc-flag-blue"><span class="fi">💡</span><div>Keep <code>read_header</code> cheap — return shape, dtype, and <code>dim_order</code> without loading pixel data.</div></div>
+<div class="wc-flag wc-flag-red"><span class="fi">⚠️</span><div><strong>Set <code>dim_order</code> in both <code>read_header</code> and <code>load</code>.</strong> <code>FileInfo.dim_order</code> is only used for task planning and is not copied into the <code>Record</code>. Include at least <code>X</code> and/or <code>Y</code> for spatial images (map format-specific names like <code>H</code>/<code>W</code> → <code>Y</code>/<code>X</code>).</div></div>
+<div class="wc-flag wc-flag-blue"><span class="fi">💡</span><div><code>shape</code>, <code>dtype</code>, <code>ndim</code>, <code>num_pixels</code>, <code>size_*</code>, <code>dim_*</code>, and filesystem columns are set by the pipeline automatically. Any other field in <code>meta</code> passes straight through to the table.</div></div>
 </div>
 
 </div>
@@ -227,44 +221,60 @@ class SharkCamLoader:
 </tbody>
 </table>
 
-<p><code>GlowSpotterProcessor</code> (<code>NAME = "glow-spotter"</code>) runs on every <code>intensity</code> record with <code>X</code>/<code>Y</code> axes, uses <code>CHUNK_KIND.LEAF</code>, and adds one column - <code>glow_count</code>:</p>
+<p><code>TomatoRipenessProcessor</code> (<code>NAME = "tomato-ripeness"</code>) runs only on intensity RGB records, reads channels via <code>record.dim_order</code>, and adds four pixel-count columns:</p>
 
 ```python
-class GlowSpotterProcessor:
-    NAME       = "glow-spotter"
-    CHUNK_KIND = ChunkKind.LEAF
-    INPUT      = RecordSpec(axes={"X", "Y"}, kinds={"intensity"})
+class TomatoRipenessProcessor:
+    NAME        = "tomato-ripeness"
+    DESCRIPTION = "Counts tomato pixels by ripeness category."
+
+    # Most metric processors use ChunkKind.LEAF (one slice/channel at a time).
+    # We use MEMORY here so R, G, and B channels stay together in each chunk.
+    CHUNK_KIND = ChunkKind.MEMORY
+    INPUT      = RecordSpec(axes={"X", "Y"}, kinds={"intensity"}, capabilities={"rgb:C"})
     OUTPUT     = "features"
 
-    DESCRIPTION = "Counts bright-spot (glow) pixels per image."
-
-    OUTPUT_SCHEMA              = {"glow_count": int}
-    OUTPUT_SCHEMA_DESCRIPTIONS = {"glow_count": "Number of pixels brighter than median + 60."}
+    OUTPUT_SCHEMA = {
+        "n_unripe_pixels":  int,
+        "n_midripe_pixels": int,
+        "n_ripe_pixels":    int,
+        "n_tomato_pixels":  int,
+    }
     OUTPUT_SCHEMA_PATTERNS     = []
+    OUTPUT_SCHEMA_DESCRIPTIONS = {
+        "n_unripe_pixels":  "Number of unripe green tomato pixels.",
+        "n_midripe_pixels": "Number of mid-ripe orange tomato pixels.",
+        "n_ripe_pixels":    "Number of ripe red tomato pixels.",
+        "n_tomato_pixels":  "Total number of classified tomato pixels.",
+    }
 
     def run_chunk(self, record):
         arr = record.data.compute() if hasattr(record.data, "compute") else np.asarray(record.data)
-        arr = arr.astype(np.float32)
+        c_ax = record.dim_order.index("C")
+        red   = np.take(arr, 0, axis=c_ax).astype(np.float32)
+        green = np.take(arr, 1, axis=c_ax).astype(np.float32)
+        blue  = np.take(arr, 2, axis=c_ax).astype(np.float32)
 
-        threshold = np.median(arr) + 60.0
-        glow_count = int(np.sum(arr > threshold))
-        return {"glow_count": glow_count}
+        tomato_mask   = (red > 120) & (red > blue)
+        unripe_count  = int(np.sum(tomato_mask & (green > red)))
+        midripe_count = int(np.sum(tomato_mask & (green <= red) & (green > 0.45 * red)))
+        ripe_count    = int(np.sum(tomato_mask & (green <= 0.45 * red)))
+        return {
+            "n_unripe_pixels":  unripe_count,
+            "n_midripe_pixels": midripe_count,
+            "n_ripe_pixels":    ripe_count,
+            "n_tomato_pixels":  unripe_count + midripe_count + ripe_count,
+        }
 
     def get_aggregation(self, col):
-        if col != "glow_count":
+        if col not in self.OUTPUT_SCHEMA:
             return None
-        # Glows are independent per pixel, so chunk counts simply add up.
-        return lambda rows, g_dims: sum(r["glow_count"] for r in rows)
+        return lambda rows, g_dims: sum(row[col] for row in rows)
 ```
 
-<details class="wc-how">
-<summary>🔬 How "glows" get counted</summary>
-<div>A pixel counts as part of a glow when it stands out clearly from the patch's overall brightness - brighter than its median by more than 60. Sunlit patches have almost none; the deeper and darker it gets, the more glows light up - exactly the way real bioluminescence concentrates in the dark, by construction. <code>get_aggregation</code> sums each chunk's <code>glow_count</code> into the per-image total - a pattern that works whenever the thing you're counting is independent per pixel, so splitting an image into pieces and adding the pieces' counts back up reconstructs the whole.</div>
-</details>
-
 <div class="wc-flags">
-<div class="wc-flag wc-flag-blue"><span class="fi">💡</span><div><code>CHUNK_KIND</code> shapes how your data arrives, and which unit your computation needs to handle. <code>LEAF</code> - the more common pick for metric processors - tiles large images into memory-safe pieces and runs your computation on each one; <code>MEMORY</code> hands you the whole record at once, which is only safe when you know it comfortably fits in memory.</div></div>
-<div class="wc-flag wc-flag-blue"><span class="fi">💡</span><div><code>OUTPUT = "features"</code> merges your columns into the existing table - the right choice for almost any custom metric. <code>"record"</code> is for processors that produce a brand-new derived image instead (a mask, a projection, ...).</div></div>
+<div class="wc-flag wc-flag-blue"><span class="fi">💡</span><div><strong><code>LEAF</code> vs <code>MEMORY</code>:</strong> Use <code>ChunkKind.LEAF</code> for most metrics (it tiles/slices large images per channel/plane). Use <code>ChunkKind.MEMORY</code> only when you need channels together (like RGB here) or the full spatial extent (like thumbnails).</div></div>
+<div class="wc-flag wc-flag-blue"><span class="fi">💡</span><div>Use <code>INPUT</code> (<code>RecordSpec</code>) to skip unsupported images cleanly instead of raising errors, and read axes via <code>record.dim_order</code> rather than assuming one axis order.</div></div>
 </div>
 
 </div>
@@ -288,16 +298,11 @@ class GlowSpotterProcessor:
 
 ```js
 export default {
-  id:    'my-widget',          // unique across all loaded plugins
-  label: 'My Widget',          // shown in the sidebar widget list
-  group: 'My Extension Name',  // optional - gives the widget its own sidebar section
-  scope: 'image',              // optional - 'file' | 'image' | 'slice', shown as a badge
-                               // describing what one datapoint in this widget represents.
-                               // If render() changes this at runtime (e.g. a "Slice by"
-                               // toggle), call ctx.plot.setScopeBadge(el, scope) to keep
-                               // it honest. Card-local toggles don't reach the tile, so
-                               // overviewPlot should show the base scope; sidebar-pinned
-                               // dims (ctx.sql.pinnedDims()) should move tile and card alike
+  id:    'my-widget',               // unique across all loaded plugins
+  label: 'My Widget',               // shown in the sidebar widget list
+  group: 'My Extension Name',       // optional - gives the widget its own sidebar section
+  scope: 'image',                   // optional - 'file' | 'image' | 'slice' badge
+  info:  'What this widget shows.', // optional - short description in the card header
 
   requires(schema) {
     // return false to hide the widget when its columns are absent
@@ -318,7 +323,7 @@ export default {
   // also define these. Both optional:
 
   async overviewMessage(ctx) {
-    // one short summary sentence shown on the tile, e.g. "Found 42 matches."
+    // short summary line on the tile, or { text, warning: true } for a ⚠️ badge
     return 'Found some matches.';
   },
 
@@ -341,76 +346,66 @@ export default {
 <tr><td><code>ctx.colorMap</code></td><td><code>object</code></td><td><code>{ groupValue: hexColor }</code> - matches the colors used everywhere else in the interactive report</td></tr>
 <tr><td><code>ctx.color.getColors(palette, n)</code></td><td><code>(string, number) -&gt; string[]</code></td><td><code>n</code> colors from the named palette - for ad-hoc groupings (e.g. a column other than the active group-by) not covered by <code>colorMap</code></td></tr>
 <tr><td><code>ctx.color.getPaletteNames()</code></td><td><code>() -&gt; string[]</code></td><td>palette names accepted by <code>ctx.color.getColors</code></td></tr>
-<tr><td><code>ctx.where</code></td><td><code>string</code></td><td>SQL <code>WHERE</code> clause for the active filter (or <code>''</code>) - merge with <code>AND</code> if your query needs its own</td></tr>
-<tr><td><code>ctx.groups</code></td><td><code>string[]</code></td><td>distinct values of the active group column</td></tr>
+<tr><td><code>ctx.where</code> / <code>ctx.sql</code></td><td><code>string</code> / <code>object</code></td><td>active filter SQL clause and helpers (<code>andWhere</code>, <code>groupExpr</code>, <code>q</code>, ...)</td></tr>
+<tr><td><code>ctx.groups</code> / <code>ctx.groupLabel(g)</code></td><td><code>string[]</code> / <code>fn</code></td><td>distinct values of the active group column and display labels</td></tr>
 <tr><td><code>ctx.filteredCount</code> / <code>ctx.totalRows</code></td><td><code>number</code></td><td>row counts</td></tr>
-<tr><td><code>ctx.plot</code></td><td><code>object</code></td><td>plotting/DOM helpers (<code>appendMini</code>, <code>setScopeBadge</code>, <code>niceName</code>, ...)</td></tr>
+<tr><td><code>ctx.plot</code></td><td><code>object</code></td><td>plotting/DOM helpers (<code>append</code>, <code>appendMany</code>, <code>appendMini</code>, <code>groupedBarTraces</code>, <code>prependWarning</code>, <code>escapeHtml</code>, ...)</td></tr>
 </tbody>
 </table>
 
-<p>Pixel HAI Watch ships <strong>two</strong> plugins on purpose - one per kind of data a loader can surface. <code>plugin_glow_by_depth.js</code> plots <code>glow_count</code> (computed by the processor, from real pixel data) against <code>depth_zone</code> (read straight from the loader's metadata), as a jittered scatter colored by site:</p>
+<p>The example ships two widgets. Here's a trimmed view of <code>plugin_tomato_pixel_count.js</code> — it aggregates in SQL, uses <code>ctx.plot.groupedBarTraces()</code> so it adapts to the active group &amp; palette, and shows a warning when any images have zero tomatoes:</p>
 
 ```js
-const DEPTH_ORDER = ['sunlit', 'twilight', 'midnight', 'abyss'];
+const SEASON_ORDER = ['spring', 'summer', 'autumn', 'winter'];
 
 export default {
-  id:    'glow-by-depth',
-  label: 'Glow Sightings by Depth',
-  group: 'Pixel HAI Watch',
+  id: 'tomato-by-season',
+  label: 'Tomato Coverage',
+  group: 'Tomato Harvest',
   scope: 'image',
+  info: 'Average tomato pixel count per season.',
 
   requires(schema) {
-    return ['depth_zone', 'glow_count'].every(c => schema.allCols.includes(c));
+    return ['season', 'n_tomato_pixels'].every(c => schema.allCols.includes(c));
   },
 
   async render(container, ctx) {
+    const { andWhere, groupExpr } = ctx.sql;
     const rows = await ctx.queryRows(`
-      SELECT "depth_zone" AS depth_zone, "imported_path_short" AS site, "glow_count" AS glows
+      SELECT "season" AS season, ${groupExpr()}, AVG("n_tomato_pixels") AS avg_pixels
       FROM pp_data
-      WHERE "depth_zone" IS NOT NULL AND "glow_count" IS NOT NULL
-        ${ctx.where ? 'AND ' + ctx.where.replace(/^WHERE\s+/i, '') : ''}
+      ${andWhere(ctx.where, '"season" IS NOT NULL AND "n_tomato_pixels" IS NOT NULL')}
+      GROUP BY 1, 2
     `);
+    const seasons = SEASON_ORDER.filter(s => rows.some(r => r.season === s));
+    const byKey = new Map(rows.map(r => [`${r.season}|${r.__group__}`, Number(r.avg_pixels)]));
 
-    const zones   = DEPTH_ORDER.filter(z => rows.some(r => r.depth_zone === z));
-    const sites   = [...new Set(rows.map(r => r.site))].sort();
-    const xJitter = () => (Math.random() - 0.5) * 0.5;   // keeps overlapping points visible
-
-    // A scatter (rather than a box/violin) because each category holds only a
-    // handful of points - exactly where distributional summaries would mislead.
-    Plotly.newPlot(container, sites.map(site => {
-      const sub = rows.filter(r => r.site === site);
-      return {
-        type: 'scatter', mode: 'markers', name: site,
-        x: sub.map(r => zones.indexOf(r.depth_zone) + xJitter()),
-        y: sub.map(r => Number(r.glows)),
-        marker: { size: 12, color: ctx.colorMap[site] ?? '#888' },
-      };
-    }), { title: { text: 'How much bioluminescent glow shows up at each depth?' } });
+    ctx.plot.append(
+      container,
+      ctx.plot.groupedBarTraces(seasons, (s, g) => byKey.get(`${s}|${g}`) ?? 0),
+      { title: { text: 'Average Tomato Coverage by Season' }, barmode: 'group' },
+    );
   },
 };
 ```
 
-<p>Both plugins are picked up automatically from a small manifest file (<code>extension.json</code>). With <code>"auto_detect": true</code>, every <code>plugin_*.js</code> file in the directory is loaded - no list to maintain. Just drop a new file in and it appears:</p>
+<p>List your plugin files in <code>viewer/extension.json</code> (required for static hosts like GitHub Pages):</p>
 
 ```json
 {
-  "name": "Pixel HAI Watch Extension",
-  "auto_detect": true
+  "name": "PixelPatrol Tomato Example Extension",
+  "plugins": [
+    "./plugin_tomato_pixel_count.js",
+    "./plugin_tomato_ripeness.js"
+  ]
 }
 ```
 
-<p>If you prefer to be explicit, list the files instead:</p>
-
-```json
-{
-  "name": "Pixel HAI Watch Extension",
-  "plugins": ["./plugin_dives_logged.js", "./plugin_glow_by_depth.js"]
-}
-```
+<p>During local development with <code>serve_viewer</code>, you can also use <code>"auto_detect": true</code> instead of listing each file.</p>
 
 <div class="wc-flags">
-<div class="wc-flag wc-flag-green"><span class="fi">✅</span><div>Both plugins declare <code>group: 'Pixel HAI Watch'</code>, so they appear under their own named section in the sidebar instead of being grouped under "Other Widgets".</div></div>
-<div class="wc-flag wc-flag-blue"><span class="fi">💡</span><div>See the <a href="https://github.com/ida-mdc/pixel-patrol/blob/main/viewer/README.md" target="_blank">viewer README</a> for the full plugin-writing guide, the complete <code>ctx</code> reference, and the extension-manifest format.</div></div>
+<div class="wc-flag wc-flag-green"><span class="fi">✅</span><div>Both plugins declare <code>group: 'Tomato Harvest'</code> so they appear under their own sidebar section instead of "Other Widgets".</div></div>
+<div class="wc-flag wc-flag-blue"><span class="fi">💡</span><div>See the <a href="https://github.com/ida-mdc/pixel-patrol/blob/main/viewer/README.md" target="_blank">viewer README</a> for the full plugin guide and <code>ctx</code> reference.</div></div>
 </div>
 
 </div>
@@ -444,7 +439,7 @@ uv run python create_and_show_report.py
 <div class="wc-shots two-col" style="display:grid;grid-template-columns:1fr 1fr;gap:1rem">
   <div class="wc-shot" style="border:1px solid var(--wc-border);border-radius:8px;padding:0.9rem 1rem">
     <div style="font-weight:700;margin-bottom:0.35rem">📦 Pip package</div>
-    <div style="font-size:0.85rem;line-height:1.6">Because the JS viewer plugins are bundled <em>inside</em> the Python package, a recipient just installs it - <code>pip install pixel-patrol-hai-watch</code> - and any interactive report opened with <code>serve_viewer(...)</code> picks up the plugins automatically. No extra arguments, no separate hosting.</div>
+    <div style="font-size:0.85rem;line-height:1.6">Because the JS viewer plugins are bundled <em>inside</em> the Python package, a recipient just installs it - <code>pip install pixel-patrol-tomato</code> - and any interactive report opened with <code>serve_viewer(...)</code> picks up the plugins automatically. No extra arguments, no separate hosting.</div>
   </div>
   <div class="wc-shot" style="border:1px solid var(--wc-border);border-radius:8px;padding:0.9rem 1rem">
     <div style="font-weight:700;margin-bottom:0.35rem">🌐 GitHub Pages</div>
