@@ -229,7 +229,7 @@ async function acrossDimsOverviewSummary(ctx) {
 }
 
 // One simple "mean across slices" line plot - the single most representative
-// metric, along the first non-spatial dimension that has data. Mirrors the
+// metric, along the first non-spatial dimension that has data (X or Y when there is none). Mirrors the
 // non-spatial query path in renderAcrossDims, kept minimal for the tile preview.
 async function acrossDimsOverviewPlot(ctx, container, filterMetric, metricPref) {
   const { q, groupCol: gcFn } = ctx.sql;
@@ -239,9 +239,9 @@ async function acrossDimsOverviewPlot(ctx, container, filterMetric, metricPref) 
 
   const activeDims = ctx.state.dimensions ?? {};
   const fixedDims  = Object.entries(activeDims).map(([l, i]) => [l, Number(i)]).filter(([, i]) => Number.isFinite(i));
-  const letters    = Object.keys(ctx.schema.dimensionInfo ?? {})
-    .filter(l => l !== 'x' && l !== 'y' && activeDims[l] === undefined)
-    .sort();
+  const free       = Object.keys(ctx.schema.dimensionInfo ?? {}).filter(l => activeDims[l] === undefined).sort();
+  const stack      = free.filter(l => l !== 'x' && l !== 'y');
+  const letters    = stack.length ? stack : free;   // a plain 2D image only has its tiles' X and Y to trend along
   if (!letters.length) return false;
 
   const fixed     = Object.fromEntries(fixedDims);
