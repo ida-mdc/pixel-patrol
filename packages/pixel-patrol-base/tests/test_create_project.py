@@ -171,10 +171,18 @@ def test_sanitize_failed_files_removes_base_from_path_and_error():
     assert "<base_path>/" in result[0]["error"]
 
 
-def test_sanitize_failed_files_ignores_a_root_base_dir():
-    raw = [{"path": "/data/img.tif", "error": "corrupt: /data/img.tif"}]
-    result = _sanitize_failed_files(raw, Path("/"))
-    assert result == raw
+def test_sanitize_failed_files_removes_posix_base_from_error(tmp_path: Path):
+    raw = [{"path": str(tmp_path / "img.tif"), "error": f"corrupt: {tmp_path.as_posix()}/img.tif"}]
+    result = _sanitize_failed_files(raw, tmp_path)
+    assert result[0]["path"] == "img.tif"
+    assert result[0]["error"] == "corrupt: <base_path>/img.tif"
+
+
+def test_sanitize_failed_files_ignores_a_root_base_dir(tmp_path: Path):
+    for root in dict.fromkeys([Path("/"), Path(tmp_path.anchor)]):
+        file_path = str(root / "data" / "img.tif")
+        raw = [{"path": file_path, "error": f"corrupt: {file_path}"}]
+        assert _sanitize_failed_files(raw, root) == raw
 
 
 def test_sanitize_failed_files_path_outside_base_left_unchanged():
