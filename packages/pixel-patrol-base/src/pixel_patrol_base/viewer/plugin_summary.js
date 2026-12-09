@@ -9,6 +9,8 @@ export default {
   info: 'High-level overview of the dataset: total number of files and images, total size, ' +
     'file extensions, and (when grouped) a per-group breakdown.',
 
+  requiresData: (ctx) => !ctx.singleImage,   // totals over one file say nothing; the image information widget replaces them
+
   requires(schema) {
     return schema.allCols.includes('size_bytes') &&
            schema.allCols.includes('file_extension');

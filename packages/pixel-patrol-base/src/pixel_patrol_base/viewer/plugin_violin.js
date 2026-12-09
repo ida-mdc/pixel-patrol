@@ -40,14 +40,14 @@ const GRANULARITY_HELP = 'Use the **Slice by** toggles to control whether each d
   'More toggles mean more datapoints, so check the sample size in the plot subtitle before trusting significance.';
 
 const BASIC_INFO = [
-  'Shows **per-image intensity statistics** across groups.',
+  'Shows **intensity statistics**, one point per image or, split by dimension, per slice.',
   '', DISTRIBUTION_HELP,
   '', GRANULARITY_HELP,
   '', SIGNIFICANCE_HELP,
 ].join('\n');
 
 const QUALITY_INFO = [
-  'Visualizes **image quality metrics** across groups.',
+  'Visualizes **image quality metrics**, one point per image or, split by dimension, per slice.',
   '', 'These metrics are **whole-image aggregates** — they detect global quality issues such as blur, ' +
   'noise, or exposure problems that affect the image broadly. They are not sensitive to localized ' +
   'defects or anomalies that cover only a small fraction of pixels.',
@@ -379,6 +379,9 @@ async function renderViolins(plotRoot, ctx, filterMetric, splitDims, fractionWar
   }
 }
 
+// A single image has one value per metric, so its distribution is over the tiles: X and Y split by default.
+const defaultSplit = (ctx) => new Set(ctx.singleImage ? ctx.schema.dimCols.map(c => c.slice(4)).filter(l => l === 'x' || l === 'y') : []);
+
 // One simplified box plot per group, computed entirely in SQL (so it scales) -
 // the overview-mode tile preview for a violin widget. maxRawPoints:0 forces the
 // box-summary path regardless of size.
@@ -386,7 +389,7 @@ async function violinOverviewPlot(ctx, container, metric) {
   if (!metric) return false;
   return ctx.plot.engine.renderDistribution(container, ctx, {
     numCol: metric,
-    source: violinSource(ctx, new Set()),
+    source: violinSource(ctx, defaultSplit(ctx)),
     catSql: ctx.sql.groupCol(),
     yLabel: ctx.plot.niceName(metric),
     series: { isCategory: true },
@@ -419,7 +422,7 @@ function makeViolinPlugin(id, label, info, filterMetric, overviewMessage, metric
       const activeDims = ctx.state.dimensions ?? {};
       const splittable = dimCols.map(c => c.slice(4)).filter(letter => !(letter in activeDims));
 
-      const splitDims = new Set();
+      const splitDims = new Set([...defaultSplit(ctx)].filter(l => splittable.includes(l)));
       const plotRoot = document.createElement('div');
 
       // The card header already carries a "🖼️ per image" badge (from `scope: 'image'`
@@ -458,14 +461,14 @@ async function basicOverviewSummary(ctx) {
         return { text: `Mixed pixel types — brightness not comparable.`, warning: true };
       }
     }
-    return `Compare per-image intensity statistics across groups.`;
+    return ctx.singleImage ? 'Spread of the intensity statistics over the tiles of this image.' : 'Compare per-image intensity statistics across groups.';
   } catch { return null; }
 }
 
 // Stay neutral: the old per-metric "varies a lot / looks consistent" verdicts were
 // opaque (which metric, measured how?). Just tease what the widget lets you compare.
-async function qualityOverviewSummary() {
-  return `Spot quality differences and outliers across groups.`;
+async function qualityOverviewSummary(ctx) {
+  return ctx.singleImage ? 'Spread of the quality metrics over the tiles of this image.' : 'Spot quality differences and outliers across groups.';
 }
 
 export default [

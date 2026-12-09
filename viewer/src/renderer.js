@@ -61,6 +61,7 @@ function buildCtx(conn, schema, state, colorMap, where, userWhere, groups, filte
     groupLabel: (g) => groupLabels[g] ?? String(g),
     filteredCount,
     totalRows,
+    singleImage: totalRows === 1 && schema.allCols.includes('slice_views'),   // one image, processed to be looked at in detail
 
     /**
      * Run arbitrary SQL against pp_data.
