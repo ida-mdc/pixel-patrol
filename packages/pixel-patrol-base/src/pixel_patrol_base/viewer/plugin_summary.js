@@ -6,6 +6,7 @@ export default {
   inputs: ['path'],
   label: 'File Data Summary',
   group: 'Summary',
+  pinned: true,
   info: 'High-level overview of the dataset: total number of files and images, total size, ' +
     'file extensions, and (when grouped) a per-group breakdown.',
 

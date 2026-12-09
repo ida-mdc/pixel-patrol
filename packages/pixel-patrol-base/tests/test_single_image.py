@@ -58,10 +58,9 @@ def test_excluding_a_preview_processor_switches_it_off():
         _single_image_processors({"raster-basic"}, {"slice-views"})
     with pytest.raises(UserValueError):
         _single_image_processors(None, {"no-such-processor"})
+
+
 def test_many_tiles_and_channels_mean_fewer_blocks(monkeypatch):
-    import sys
-    from types import SimpleNamespace
-    header = SimpleNamespace(dim_order="TCZYX", shape=(1, 2, 64, 1567, 2048))          # 800 tiles x 2 channels
-    monkeypatch.setattr(sys.modules["pixel_patrol_base.api"], "discover_loader", lambda name: SimpleNamespace(read_header=lambda path: header))
+    _stub_loader(monkeypatch, "pixel_patrol_base.api", dim_order="TCZYX", shape=(1, 2, 64, 1567, 2048))          # 800 tiles x 2 channels
     cut = single_image_slicing("x.tif", "bioio")
     assert cut["X"] == cut["Y"] == 64 and -(-64 // cut["Z"]) * 800 * 2 <= 20_000 and -(-64 // cut["Z"]) > 1       # fewer than 64 blocks, still several
