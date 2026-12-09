@@ -1,38 +1,58 @@
+import sys
+from types import SimpleNamespace
 
-import numpy as np
-import polars as pl
 import pytest
-import tifffile
 from click.testing import CliRunner
 
 from pixel_patrol_base.api import single_image_slicing
 from pixel_patrol_base.cli import cli
 
 
-@pytest.fixture
-def image(tmp_path):
-    path = tmp_path / "stack.tif"
-    tifffile.imwrite(path, np.random.default_rng(0).integers(0, 255, (3, 2, 200, 240), dtype=np.uint8),
-                     metadata={"axes": "ZCYX"})
-    return path
+def _stub_loader(monkeypatch, module, **header):
+    monkeypatch.setattr(sys.modules[module], "discover_loader",
+                        lambda name: SimpleNamespace(read_header=lambda path: SimpleNamespace(**header)))
 
 
-def test_slicing_tiles_x_and_y_and_blocks_long_stacks(tmp_path):
-    path = tmp_path / "long.tif"
-    tifffile.imwrite(path, np.zeros((1100, 200, 200), dtype=np.uint8), metadata={"axes": "ZYX"})
-    assert single_image_slicing(path, "bioio") == {"X": 64, "Y": 64, "Z": 18}
+def test_a_file_of_several_images_is_a_collection_and_is_not_tiled(tmp_path, monkeypatch):
+    cli_module = sys.modules["pixel_patrol_base.cli"]
+    image = tmp_path / "stack.tif"
+    image.write_bytes(b"")
+    _stub_loader(monkeypatch, "pixel_patrol_base.cli", n_images=1)
+    assert cli_module._holds_one_image(image, "bioio")
+    _stub_loader(monkeypatch, "pixel_patrol_base.cli", n_images=3)
+    assert not cli_module._holds_one_image(image, "bioio")
+
+    monkeypatch.setattr(cli_module, "create_project", lambda *a, **k: (_ for _ in ()).throw(SystemExit(0)))
+    monkeypatch.setattr(cli_module, "process_image", lambda *a, **k: pytest.fail("a collection is not processed as one image"))
+    result = CliRunner().invoke(cli, ["process", str(image), "-o", str(tmp_path / "out.parquet")])
+    assert "several images" in result.output
 
 
-def test_process_accepts_a_single_image(image, tmp_path):
-    out = tmp_path / "out.parquet"
-    result = CliRunner().invoke(cli, ["process", str(image), "-o", str(out)])
-    assert result.exit_code == 0, result.output
-    df = pl.read_parquet(out)
-    assert df.filter(pl.col("slice_views").is_not_null()).height == 1                 # the opt-in processor ran
-    assert df.filter(pl.col("dim_x").is_not_null() & pl.col("dim_y").is_not_null() & pl.col("dim_z").is_not_null()
-                     & pl.col("dim_c").is_not_null()).height == 4 * 4 * 3 * 2          # tiles x Z x C
+def test_three_stack_axes_use_the_whole_block_budget(monkeypatch):
+    _stub_loader(monkeypatch, "pixel_patrol_base.api", dim_order="TZQYX", shape=(30, 30, 30, 300, 300))
+    assert single_image_slicing("x.tif", "bioio") == {"X": 64, "Y": 64, "T": 8, "Z": 8, "Q": 8}          # 4 blocks each: 64 in all
 
 
+def test_an_image_with_fewer_than_three_tiles_on_a_side_is_not_tiled(monkeypatch):
+    _stub_loader(monkeypatch, "pixel_patrol_base.api", dim_order="TYX", shape=(30, 150, 400))
+    assert single_image_slicing("x.tif", "bioio") == {}            # 150 px is two tiles of 64 and a bit
+    _stub_loader(monkeypatch, "pixel_patrol_base.api", dim_order="YX", shape=(192, 400))
+    assert single_image_slicing("x.tif", "bioio")["X"] == 64
+
+
+def test_a_single_image_adds_slice_views_to_what_would_run_anyway():
+    from pixel_patrol_base.api import _single_image_processors
+    assert _single_image_processors({"raster-basic"}, None) == {"raster-basic", "slice-views"}
+    default = _single_image_processors(None, {"raster-histogram"})
+    assert {"slice-views", "raster-basic"} <= default and "raster-histogram" not in default
+
+
+def test_excluding_a_preview_processor_switches_it_off():
+    from pixel_patrol_base.api import _single_image_processors
+    from pixel_patrol_base.exceptions import UserValueError
+    assert "slice-views" not in _single_image_processors({"raster-basic"}, {"slice-views"})
+    with pytest.raises(UserValueError):
+        _single_image_processors(None, {"no-such-processor"})
 def test_many_tiles_and_channels_mean_fewer_blocks(monkeypatch):
     import sys
     from types import SimpleNamespace

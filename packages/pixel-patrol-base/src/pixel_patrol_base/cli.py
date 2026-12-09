@@ -1,3 +1,4 @@
+import tempfile
 from functools import partial
 from pathlib import Path
 
@@ -69,13 +70,13 @@ def _holds_one_image(path: Path, loader: str) -> bool:
     """False for a container of several images (multi-series TIFF, LIF, ...): that is a collection, not one image."""
     try:
         return discover_loader(loader).read_header(path).n_images == 1
-    except Exception:
-        return True   # an unreadable file is reported when it is processed
+    except Exception as e:
+        raise UserValueError(f"Could not read '{path.name}' with the {loader} loader: {e}") from e
 
 
 @cli.command()
 @_process_options
-def process(base_directory: Path, output: Path, loader: str | None, paths: tuple[str, ...],
+def process(base_directory: Path, output: Path | None, loader: str | None, paths: tuple[str, ...],
             file_extensions: tuple[str, ...], name: str | None, flavor: str | None, description: str | None,
             processors_include: tuple[str, ...], processors_exclude: tuple[str, ...],
             slice_size: tuple[str, ...],
@@ -120,6 +121,11 @@ def process(base_directory: Path, output: Path, loader: str | None, paths: tuple
     if name is None:
         name = base_directory.name
         click.echo(f"Project name not provided, deriving from base directory: '{name}'")
+
+    if output is None:
+        output = Path(tempfile.mkdtemp(prefix="pp_report_")) / f"{name}.parquet"
+        click.echo(f"No --output given, writing to '{output}'.")
+        open_viewer = True
 
     my_project = create_project(name, str(base_directory), loader=loader, output_path=output)
 
