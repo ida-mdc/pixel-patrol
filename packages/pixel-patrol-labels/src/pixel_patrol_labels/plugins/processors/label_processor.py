@@ -76,6 +76,8 @@ def numpy_label_compute(arr: np.ndarray) -> Dict[str, Any]:
 
     label_ids, counts = np.unique(arr, return_counts=True)
     label_count = label_ids.size
+    # TODO: warn when label_count is high and many labels have size 1; likely an
+    #  intensity image passed as a mask (what about uint8 inputs?).
 
     min_idx = np.argmin(counts)
     max_idx = np.argmax(counts)
