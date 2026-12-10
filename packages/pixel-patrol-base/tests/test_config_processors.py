@@ -10,9 +10,11 @@ import re
 import pytest
 
 from pixel_patrol_base.core.contracts import ChunkKind
-from pixel_patrol_base.core.processing import resolve_processor_dependencies
+from pixel_patrol_base.core.processing import (
+    filter_processors as _apply_processor_filter,
+    resolve_processor_dependencies,
+)
 from pixel_patrol_base.core.processing_config import ProcessingConfig
-from pixel_patrol_base.core.project import _filter_processors as _apply_processor_filter
 from pixel_patrol_base.core.specs import RecordSpec
 from pixel_patrol_base.exceptions import UserValueError
 from pixel_patrol_base.plugin_registry import discover_processor_plugins

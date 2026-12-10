@@ -165,11 +165,11 @@ def test_processor_only_sees_declared_dependency_features():
     assert seen["ind"] == {}                # does not leak any earlier processor
 
 
-@pytest.mark.parametrize("up_fn", [
-    _raise,
-    lambda self, record: {},
+@pytest.mark.parametrize("up_fn,expect_fail_warn", [
+    (_raise, True),
+    (lambda self, record: {}, False),
 ], ids=["upstream_raises", "upstream_empty"])
-def test_downstream_skipped_when_upstream_produces_no_output(up_fn):
+def test_downstream_skipped_when_upstream_produces_no_output(up_fn, expect_fail_warn):
     called = []
 
     class Upstream(MockLeafProcessor):
@@ -187,7 +187,34 @@ def test_downstream_skipped_when_upstream_produces_no_output(up_fn):
     result = _run_record(record, record.data, (0, 0, 0), 0, None, procs, ProcessingConfig(), "/data/x.tif")
 
     assert not called
-    assert result.warnings == {"Processor 'down' skipped: dependency 'up' produced no output": 2}
+    assert result.warnings["Processor 'down' skipped: dependency 'up' produced no output"] == (2, "")
+    fail_key = "Processor 'up' failed on leaf chunk (RuntimeError)"
+    if expect_fail_warn:
+        assert result.warnings[fail_key] == (2, "Upstream exploded")
+    else:
+        assert fail_key not in result.warnings
+
+
+def test_varying_exception_messages_merge_under_single_warning_key(caplog):
+    """Per-chunk varying messages (e.g. shapes/indices) merge under one key and keep the first sample."""
+    calls = 0
+
+    class Flaky(MockLeafProcessor):
+        def run_chunk(self, record):
+            nonlocal calls
+            calls += 1
+            raise ValueError(f"bad chunk #{calls}")
+
+    record = _real_record(shape=(3, 8, 8), dim_order="ZYX")  # 3 leaf blocks
+    with caplog.at_level("DEBUG", logger="pixel_patrol_base.core.processing"):
+        result = _run_record(record, record.data, (0, 0, 0), 0, None,
+                             [Flaky("flaky", {})], ProcessingConfig(), "/data/x.tif")
+
+    key = "Processor 'flaky' failed on leaf chunk (ValueError)"
+    assert result.warnings == {key: (3, "bad chunk #1")}
+    debug_records = [r for r in caplog.records if r.levelname == "DEBUG" and "flaky" in r.getMessage()]
+    assert len(debug_records) == 3
+    assert all(r.exc_info is not None for r in debug_records)
 
 
 def test_warning_summary_formatting():
@@ -198,3 +225,11 @@ def test_warning_summary_formatting():
 
     summary.add(1, 1, "/data/b.tif")
     assert summary.format("oops") == "oops (6 chunk(s) across 2 file(s), e.g. /data/a.tif)."
+
+    detailed = _WarningSummary()
+    detailed.add(2, 0, "/data/a.tif", "bad chunk #1")
+    detailed.add(1, 1, "/data/b.tif", "bad chunk #2")
+    assert detailed.format("Processor 'p' failed on leaf chunk (ValueError)") == (
+        "Processor 'p' failed on leaf chunk (ValueError): bad chunk #1 "
+        "(3 chunk(s) across 2 file(s), e.g. /data/a.tif)."
+    )

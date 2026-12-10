@@ -42,7 +42,7 @@ from dataclasses import dataclass, field, replace
 from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 from typing import (
-    Any, Callable, Dict, Generator, Iterator, List,
+    Any, Callable, Dict, Generator, Iterable, Iterator, List,
     NamedTuple, Optional, Tuple, Union, Set
 )
 
@@ -168,6 +168,57 @@ def resolve_processor_dependencies(processors: List[Any]) -> List[Any]:
     return [by_name[name] for name in ordered_names]
 
 
+def _collect_related_processors(
+    initial_names: Set[str],
+    neighbors: Dict[str, Iterable[str]],
+) -> tuple[Set[str], Dict[str, Set[str]]]:
+    """Walk ``neighbors`` from ``initial_names``; return ``(all_reached, {added: {triggered_by}})``."""
+    reached = set(initial_names)
+    added_by: Dict[str, Set[str]] = {}
+    queue = list(initial_names)
+    while queue:
+        src = queue.pop()
+        for dst in neighbors.get(src, ()):
+            if dst not in reached:
+                reached.add(dst)
+                queue.append(dst)
+            if dst not in initial_names:
+                added_by.setdefault(dst, set()).add(src)
+    return reached, added_by
+
+
+def filter_processors(processors: List[Any], config: ProcessingConfig) -> List[Any]:
+    """Apply config.processors_included/excluded and resolve REQUIRED_PROCESSORS order."""
+    by_name = {p.NAME: p for p in processors}
+    unknown = (config.processors_included | config.processors_excluded) - by_name.keys()
+    if unknown:
+        raise UserValueError(f"Unknown processor(s): {', '.join(sorted(unknown))}. "
+                             f"Available: {', '.join(sorted(by_name))}.")
+    if config.processors_included and config.processors_excluded:
+        raise UserValueError("Cannot set both processors_included and processors_excluded.")
+
+    if config.processors_included:
+        deps = {p.NAME: [d for d in (getattr(p, "REQUIRED_PROCESSORS", ()) or ()) if d in by_name]
+                for p in processors}
+        selected_names, auto_enabled = _collect_related_processors(config.processors_included, deps)
+        for dep, requirers in sorted(auto_enabled.items()):
+            logger.info("Auto-enabling processor '%s' (required by %s).", dep, ", ".join(sorted(requirers)))
+        selected = [p for p in processors if p.NAME in selected_names]
+    elif config.processors_excluded:
+        dependents: Dict[str, List[str]] = {}
+        for p in processors:
+            for dep in getattr(p, "REQUIRED_PROCESSORS", ()) or ():
+                dependents.setdefault(dep, []).append(p.NAME)
+        excluded_names, skipped = _collect_related_processors(config.processors_excluded, dependents)
+        for name, reasons in sorted(skipped.items()):
+            logger.warning("Skipping processor '%s': requires excluded processor(s) %s.", name, ", ".join(sorted(reasons)))
+        selected = [p for p in processors if p.NAME not in excluded_names]
+    else:
+        selected = list(processors)
+
+    return resolve_processor_dependencies(selected)
+
+
 # Fields that are PP-internal per-chunk values, not image-level metadata.
 # Excluded from image_meta so they don't overwrite PP-computed per-row fields.
 _IMAGE_META_SKIP = frozenset({"shape", "num_pixels"})
@@ -276,24 +327,28 @@ Task = Union[BatchTask, MemoryChunkTask, ContainerTask]
 
 @dataclass
 class _WarningSummary:
-    """Aggregated warning counts across chunks and files for one warning message."""
+    """Aggregated warning counts across chunks and files for one warning key."""
     chunks: int = 0
     files: Set[int] = field(default_factory=set)
     sample_path: str = ""
+    sample_detail: str = ""
 
-    def add(self, count: int, file_index: int, file_path: str) -> None:
+    def add(self, count: int, file_index: int, file_path: str, detail: str = "") -> None:
         self.chunks += count
         self.files.add(file_index)
         if not self.sample_path and file_path:
             self.sample_path = file_path
+        if not self.sample_detail and detail:
+            self.sample_detail = detail
 
     def format(self, msg: str) -> str:
+        detail = f": {self.sample_detail}" if self.sample_detail else ""
         if not self.sample_path:
-            return f"{msg} ({self.chunks} chunk(s))."
+            return f"{msg}{detail} ({self.chunks} chunk(s))."
         n_files = len(self.files)
         if n_files == 1:
-            return f"{msg} ({self.chunks} chunk(s) in {self.sample_path})."
-        return f"{msg} ({self.chunks} chunk(s) across {n_files} file(s), e.g. {self.sample_path})."
+            return f"{msg}{detail} ({self.chunks} chunk(s) in {self.sample_path})."
+        return f"{msg}{detail} ({self.chunks} chunk(s) across {n_files} file(s), e.g. {self.sample_path})."
 
 
 @dataclass
@@ -305,7 +360,7 @@ class MemoryChunkResult:
     leaf_rows:   List[dict]        # one merged dict per leaf block (LEAF procs)
     image_meta:  Dict[str, Any]    # loader-provided image metadata, merged into all obs rows
     timing:      Dict[str, float]  = field(default_factory=dict)  # "load", "proc_<NAME>" → CPU-seconds
-    warnings:    Dict[str, int]    = field(default_factory=dict)  # warning message → chunk count
+    warnings:    Dict[str, Tuple[int, str]] = field(default_factory=dict)  # warning key → (chunk count, sample detail)
 
 
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -693,7 +748,12 @@ def _process_memory_chunk(
     # MEMORY pass
     chunk_rows: Dict[str, dict] = {}
     timing: Dict[str, float] = {}
-    chunk_warnings: Dict[str, int] = {}
+    chunk_warnings: Dict[str, Tuple[int, str]] = {}
+
+    def _record_warning(key: str, detail: str = "") -> None:
+        count, sample = chunk_warnings.get(key, (0, detail))
+        chunk_warnings[key] = (count + 1, sample or detail)
+
     for proc in processors:
         if getattr(proc, "CHUNK_KIND", None) != ChunkKind.MEMORY:
             continue
@@ -704,7 +764,8 @@ def _process_memory_chunk(
             row = proc.run_chunk(mem_record)
             timing[f"proc_{proc.NAME}"] = timing.get(f"proc_{proc.NAME}", 0.0) + (time.perf_counter() - _t)
         except Exception as exc:
-            logger.warning("worker: %s raised on memory chunk of %s: %s", proc.NAME, file_path, exc)
+            logger.debug("worker: %s raised on memory chunk of %s", proc.NAME, file_path, exc_info=True)
+            _record_warning(f"Processor '{proc.NAME}' failed on memory chunk ({type(exc).__name__})", str(exc))
             continue
         if row:
             _stamp_coordinates_to_row(row, dim_order, mem_origin, arr.shape)
@@ -733,8 +794,7 @@ def _process_memory_chunk(
             if deps:
                 missing_dep = next((d for d in deps if d not in proc_outputs), None)
                 if missing_dep is not None:
-                    msg = f"Processor '{proc.NAME}' skipped: dependency '{missing_dep}' produced no output"
-                    chunk_warnings[msg] = chunk_warnings.get(msg, 0) + 1
+                    _record_warning(f"Processor '{proc.NAME}' skipped: dependency '{missing_dep}' produced no output")
                     continue
                 if len(deps) == 1:
                     proc_features = dict(proc_outputs[deps[0]])
@@ -750,7 +810,8 @@ def _process_memory_chunk(
                 row = proc.run_chunk(proc_record)
                 timing[f"proc_{proc.NAME}"] = timing.get(f"proc_{proc.NAME}", 0.0) + (time.perf_counter() - _t)
             except Exception as exc:
-                logger.warning("worker: %s raised on leaf of %s: %s", proc.NAME, file_path, exc)
+                logger.debug("worker: %s raised on leaf of %s", proc.NAME, file_path, exc_info=True)
+                _record_warning(f"Processor '{proc.NAME}' failed on leaf chunk ({type(exc).__name__})", str(exc))
                 continue
             if row:
                 leaf_row.update(row)
@@ -1292,8 +1353,13 @@ def _coordinate_pipeline(
         for cr in chunk_results:
             for k, v in cr.timing.items():
                 all_timing[k] = all_timing.get(k, 0.0) + v
-            for msg, n in cr.warnings.items():
-                all_warnings.setdefault(msg, _WarningSummary()).add(n, file_index, file_path)
+            for msg, (n, detail) in cr.warnings.items():
+                is_new = msg not in all_warnings
+                all_warnings.setdefault(msg, _WarningSummary()).add(n, file_index, file_path, detail)
+                if is_new:
+                    detail_str = f": {detail}" if detail else ""
+                    loc = f" in {file_path}" if file_path else ""
+                    logger.warning("%s%s%s (further occurrences will be summarized at end of run).", msg, detail_str, loc)
         obs_rows = _rollup(chunk_results, processors, config.slice_size)
         if obs_rows:
             writer.add(_join_file_metadata(obs_rows, files_meta[file_index], child_id))

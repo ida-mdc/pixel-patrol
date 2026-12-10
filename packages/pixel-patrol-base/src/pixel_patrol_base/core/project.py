@@ -136,7 +136,7 @@ class Project:
         )
         self.metadata = config.metadata.populate_from_project(self)
 
-        processors = _filter_processors(discover_processor_plugins(), config)
+        processors = processing.filter_processors(discover_processor_plugins(), config)
 
         logger.info("Input:      %s", ", ".join(str(p) for p in self.paths))
         logger.info("Output:     %s", self.output_path)
@@ -378,57 +378,6 @@ def _log_processing_summary(project_name: str, stats: dict) -> None:
     for stage, cpu_s in ([("loading", load_s)] + list(proc_s.items())):
         logger.debug("  %-20s %s  (%.1f s/file)", stage, _fmt_s(cpu_s),
                      cpu_s / n_files if n_files else 0)
-
-
-def _collect_related_processors(
-    initial_names: Set[str],
-    neighbors: Dict[str, Iterable[str]],
-) -> tuple[Set[str], Dict[str, Set[str]]]:
-    """Walk ``neighbors`` from ``initial_names``; return ``(all_reached, {added: {triggered_by}})``."""
-    reached = set(initial_names)
-    added_by: Dict[str, Set[str]] = {}
-    queue = list(initial_names)
-    while queue:
-        src = queue.pop()
-        for dst in neighbors.get(src, ()):
-            if dst not in reached:
-                reached.add(dst)
-                queue.append(dst)
-            if dst not in initial_names:
-                added_by.setdefault(dst, set()).add(src)
-    return reached, added_by
-
-
-def _filter_processors(processors: list, config: "ProcessingConfig") -> list:
-    """Apply config.processors_included/excluded and resolve REQUIRED_PROCESSORS order."""
-    by_name = {p.NAME: p for p in processors}
-    unknown = (config.processors_included | config.processors_excluded) - by_name.keys()
-    if unknown:
-        raise UserValueError(f"Unknown processor(s): {', '.join(sorted(unknown))}. "
-                             f"Available: {', '.join(sorted(by_name))}.")
-    if config.processors_included and config.processors_excluded:
-        raise UserValueError("Cannot set both processors_included and processors_excluded.")
-
-    if config.processors_included:
-        deps = {p.NAME: [d for d in (getattr(p, "REQUIRED_PROCESSORS", ()) or ()) if d in by_name]
-                for p in processors}
-        selected_names, auto_enabled = _collect_related_processors(config.processors_included, deps)
-        for dep, requirers in sorted(auto_enabled.items()):
-            logger.info("Auto-enabling processor '%s' (required by %s).", dep, ", ".join(sorted(requirers)))
-        selected = [p for p in processors if p.NAME in selected_names]
-    elif config.processors_excluded:
-        dependents: Dict[str, List[str]] = {}
-        for p in processors:
-            for dep in getattr(p, "REQUIRED_PROCESSORS", ()) or ():
-                dependents.setdefault(dep, []).append(p.NAME)
-        excluded_names, skipped = _collect_related_processors(config.processors_excluded, dependents)
-        for name, reasons in sorted(skipped.items()):
-            logger.warning("Skipping processor '%s': requires excluded processor(s) %s.", name, ", ".join(sorted(reasons)))
-        selected = [p for p in processors if p.NAME not in excluded_names]
-    else:
-        selected = list(processors)
-
-    return processing.resolve_processor_dependencies(selected)
 
 
 def _resolve_extensions(
