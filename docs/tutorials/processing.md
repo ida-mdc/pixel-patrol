@@ -377,7 +377,7 @@ Answer the questions below and we'll walk you through each decision together, bu
       <div class="wiz-adv-field-hint">
         By default all installed processors run: <code>raster-basic</code>, <code>raster-histogram</code>,
         <code>thumbnail</code>, <code>raster-quality</code> (plus <code>nodata-statistics</code> if <code>pixel-patrol-geospatial</code> is installed).
-        List specific ones here to run only those - takes precedence over exclude.
+        List specific ones here to run only those (required dependencies are enabled automatically; cannot be combined with exclude).
         Useful for speeding up processing when you only need a subset of metrics.
       </div>
       <input class="wiz-input" type="text" id="pwi-processors_include"
@@ -392,7 +392,7 @@ Answer the questions below and we'll walk you through each decision together, bu
         <span class="wiz-optional"> (optional)</span>
       </div>
       <div class="wiz-adv-field-hint">
-        Exclude specific processors while running all others. Ignored if <em>include</em> is set.
+        Exclude specific processors (and any that depend on them) while running all others. Cannot be combined with <em>include</em>.
         Example: <code>raster-quality</code> to skip the quality metrics and speed up a large run.
       </div>
       <input class="wiz-input" type="text" id="pwi-processors_exclude"

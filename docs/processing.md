@@ -82,7 +82,7 @@ pixel-patrol process my-data/ -o results.parquet --processors-exclude raster-qua
 ```
 
 !!! note
-    `--processors-include` takes precedence; if set, `--processors-exclude` is ignored.
+    `--processors-include` and `--processors-exclude` cannot be used together. When using `--processors-include`, required upstream processors are enabled automatically; when using `--processors-exclude`, dependent processors are skipped with a warning.
 
 ### Available processors
 

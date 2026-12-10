@@ -65,9 +65,11 @@ PROCESS_ARGS = [
 
     # ── What gets measured ──
     ProcessArg("processors_include", metavar="NAME", multiple=True, help=(
-        "Run only these processors by ID (e.g. raster-basic, thumbnail). If set, the exclude list is ignored.")),
-    ProcessArg("processors_exclude", metavar="NAME", multiple=True,
-               help="Skip these processors by ID."),
+        "Run only these processors by ID (e.g. raster-basic, thumbnail). "
+        "Required dependencies are enabled automatically. Cannot be combined with --processors-exclude.")),
+    ProcessArg("processors_exclude", metavar="NAME", multiple=True, help=(
+        "Skip these processors by ID (and any processors that depend on them). "
+        "Cannot be combined with --processors-include.")),
     ProcessArg("slice_size", metavar="DIM=SIZE", multiple=True, help=(
         "Per-dimension granularity of statistics in the output table. Z=1 produces one set of statistics "
         "per Z slice; Z=5 groups every 5 slices. By default X and Y are not sliced and all other dims "

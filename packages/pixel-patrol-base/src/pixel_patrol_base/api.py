@@ -60,8 +60,11 @@ def process_files(
         progress_callback:          Optional callback(done: int, total: int) called per
                                     completed record. total is -1 until the full count is known.
         processors_included:        Run only these processor IDs, e.g. {"raster-basic", "thumbnail"}.
-                                    If set, processors_excluded is ignored.
-        processors_excluded:        Skip these processor IDs, e.g. {"raster-quality"}.
+                                    Required dependencies are enabled automatically.
+                                    Cannot be combined with processors_excluded.
+        processors_excluded:        Skip these processor IDs (and any processors that depend on
+                                    them), e.g. {"raster-quality"}. Cannot be combined with
+                                    processors_included.
         selected_file_extensions:   Extensions to process, e.g. {"tif", "nd2"}, or "all".
                                     Defaults to "all": all extensions supported by the loader
                                     (every file if no loader is set).

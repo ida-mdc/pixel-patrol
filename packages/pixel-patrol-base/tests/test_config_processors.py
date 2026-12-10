@@ -44,16 +44,13 @@ class TestProcessorSelection:
 
         assert len(filtered) == len(all_processors)
 
-    def test_processors_included_takes_precedence(self):
-        """When both sets are given, included wins and excluded is ignored."""
-        config = ProcessingConfig(
-            processors_included={"raster-basic"},
-            processors_excluded={"raster-basic"},
-        )
-        filtered = _apply_processor_filter(discover_processor_plugins(), config)
-
-        assert len(filtered) == 1
-        assert filtered[0].NAME == "raster-basic"
+    def test_processors_both_included_and_excluded_raises(self):
+        """Setting both included and excluded raises UserValueError."""
+        with pytest.raises(UserValueError, match="Cannot set both processors_included and processors_excluded"):
+            ProcessingConfig(
+                processors_included={"raster-quality"},
+                processors_excluded={"raster-basic"},
+            )
 
     @pytest.mark.parametrize("field", ["processors_included", "processors_excluded"])
     def test_unknown_processor_raises_with_available_names(self, field):
@@ -61,12 +58,6 @@ class TestProcessorSelection:
         available = ", ".join(sorted(p.NAME for p in processors))
         with pytest.raises(ValueError, match=re.escape(f"Unknown processor(s): nope. Available: {available}.")):
             _apply_processor_filter(processors, ProcessingConfig(**{field: {"nope"}}))
-
-    def test_unknown_name_in_ignored_exclude_list_raises(self):
-        processors = discover_processor_plugins()
-        config = ProcessingConfig(processors_included={processors[0].NAME}, processors_excluded={"nope"})
-        with pytest.raises(ValueError, match="Unknown processor"):
-            _apply_processor_filter(processors, config)
 
     def test_configuration_defaults(self):
         """ProcessingConfig starts with empty include/exclude sets."""
@@ -99,11 +90,52 @@ class TestProcessorDependencies:
         with pytest.raises(UserValueError, match="requires processor\\(s\\) not enabled: a"):
             resolve_processor_dependencies([b])
 
-    def test_filter_excluding_dependency_raises_user_error(self):
+    def test_filter_including_dependent_auto_enables_transitive_deps(self, caplog):
         a = _proc("a")
         b = _proc("b", requires=("a",))
-        with pytest.raises(UserValueError, match="requires processor\\(s\\) not enabled: a"):
-            _apply_processor_filter([a, b], ProcessingConfig(processors_excluded={"a"}))
+        c = _proc("c", requires=("b",))
+        with caplog.at_level("INFO"):
+            filtered = _apply_processor_filter([c, b, a], ProcessingConfig(processors_included={"c"}))
+        assert [p.NAME for p in filtered] == ["a", "b", "c"]
+        assert "Auto-enabling processor 'a'" in caplog.text
+        assert "Auto-enabling processor 'b'" in caplog.text
+
+    def test_filter_including_missing_uninstalled_dep_raises_user_error(self):
+        b = _proc("b", requires=("missing",))
+        with pytest.raises(UserValueError, match="requires processor\\(s\\) not enabled: missing"):
+            _apply_processor_filter([b], ProcessingConfig(processors_included={"b"}))
+
+    def test_filter_excluding_dependency_cascades_with_warning(self, caplog):
+        a = _proc("a")
+        b = _proc("b", requires=("a",))
+        c = _proc("c", requires=("b",))
+        other = _proc("other")
+        with caplog.at_level("WARNING"):
+            filtered = _apply_processor_filter([a, b, c, other], ProcessingConfig(processors_excluded={"a"}))
+        assert [p.NAME for p in filtered] == ["other"]
+        assert "Skipping processor 'b'" in caplog.text
+        assert "Skipping processor 'c'" in caplog.text
+
+    def test_filter_explicitly_excluding_dependent_does_not_warn(self, caplog):
+        a = _proc("a")
+        b = _proc("b", requires=("a",))
+        with caplog.at_level("WARNING"):
+            filtered = _apply_processor_filter([a, b], ProcessingConfig(processors_excluded={"a", "b"}))
+        assert filtered == []
+        assert "Skipping processor" not in caplog.text
+
+    def test_builtin_include_and_exclude_dependencies(self, caplog):
+        plugins = discover_processor_plugins()
+        for target in ("raster-quality", "raster-histogram"):
+            filtered = _apply_processor_filter(plugins, ProcessingConfig(processors_included={target}))
+            assert [p.NAME for p in filtered] == ["raster-basic", target]
+
+        with caplog.at_level("WARNING"):
+            filtered = _apply_processor_filter(plugins, ProcessingConfig(processors_excluded={"raster-basic"}))
+        names = {p.NAME for p in filtered}
+        assert names.isdisjoint({"raster-basic", "raster-histogram", "raster-quality"})
+        assert "Skipping processor 'raster-quality'" in caplog.text
+        assert "Skipping processor 'raster-histogram'" in caplog.text
 
     @pytest.mark.parametrize("procs", [
         [_proc("a", requires=("a",))],
