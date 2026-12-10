@@ -834,6 +834,22 @@ def _process_memory_chunk(
             _stamp_coordinates_to_row(leaf_row, dim_order, leaf_global_origin, leaf_arr.shape)
             leaf_rows.append(leaf_row)
 
+    # AFTER_LEAF pass: sees the finished leaf rows of this chunk
+    for proc in processors:
+        if getattr(proc, "CHUNK_KIND", None) != ChunkKind.AFTER_LEAF or not leaf_rows:
+            continue
+        if not is_record_matching_processor(mem_record, proc.INPUT):
+            continue
+        try:
+            _t = time.perf_counter()
+            row = proc.run_chunk(mem_record, leaf_rows)
+            timing[f"proc_{proc.NAME}"] = timing.get(f"proc_{proc.NAME}", 0.0) + (time.perf_counter() - _t)
+        except Exception as exc:
+            logger.warning("worker: %s raised on memory chunk of %s: %s", proc.NAME, file_path, exc)
+            continue
+        if row:
+            chunk_rows[proc.NAME] = row
+
     return MemoryChunkResult(
         file_index=file_index, child_id=child_id,
         chunk_rows=chunk_rows, leaf_rows=leaf_rows,
@@ -1053,6 +1069,14 @@ def _rollup(
     # Always emit the row - image_meta alone keeps the image represented even if every processor failed.
     obs_rows.append(global_obs)
 
+    # Rows of their own: AFTER_LEAF processors turn what their chunks kept into rows beside the tiles.
+    for proc in processors:
+        if getattr(proc, "CHUNK_KIND", None) != ChunkKind.AFTER_LEAF:
+            continue
+        kept = [cr.chunk_rows[proc.NAME] for cr in chunk_results if proc.NAME in cr.chunk_rows]
+        if kept:
+            obs_rows.extend(proc.get_rows(kept, all_leaf_rows, _make_aggregate_row, active_dims))
+
     for r in range(1, n + 1):
         for g_dim_combo in itertools.combinations(active_dims, r):
             groups: Dict[tuple, List[dict]] = {}
@@ -1075,7 +1099,7 @@ def _join_file_metadata(
     child_id:  Optional[str],
 ) -> pl.DataFrame:
     """Merge file_meta into every obs row and return a Polars DataFrame."""
-    rows = [{**row, **file_meta} for row in obs_rows]
+    rows = [{**row, **file_meta, **({"type": row["type"]} if "type" in row else {})} for row in obs_rows]   # a row may be of a type of its own
     if child_id is not None:
         for row in rows:
             row["child_id"] = child_id
