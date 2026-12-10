@@ -1217,7 +1217,7 @@
 </code></pre></div>
 <hr />
 <h2 id="processors">Processors</h2>
-<p>Processors compute metrics from loaded pixel data and add columns to the table. All installed processors run by default; filter them with <code>--processors-include</code> or <code>--processors-exclude</code> (include takes precedence):</p>
+<p>Processors compute metrics from loaded pixel data and add columns to the table. All installed processors run by default; filter them with <code>--processors-include</code> or <code>--processors-exclude</code> (cannot be combined; <code>--processors-include</code> auto-enables required dependencies, <code>--processors-exclude</code> skips dependents with a warning):</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>pixel-patrol<span class="w"> </span>process<span class="w"> </span>my-data/<span class="w"> </span>-o<span class="w"> </span>results.parquet<span class="w"> </span>--processors-include<span class="w"> </span>raster-basic<span class="w"> </span>--processors-include<span class="w"> </span>thumbnail
 <a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>pixel-patrol<span class="w"> </span>process<span class="w"> </span>my-data/<span class="w"> </span>-o<span class="w"> </span>results.parquet<span class="w"> </span>--processors-exclude<span class="w"> </span>raster-quality
 </code></pre></div>

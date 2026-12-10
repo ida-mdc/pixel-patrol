@@ -1098,6 +1098,7 @@
 <div class="wc-flags">
 <div class="wc-flag wc-flag-blue"><span class="fi">💡</span><div><strong><code>LEAF</code> vs <code>MEMORY</code>:</strong> Use <code>ChunkKind.LEAF</code> for most metrics (it tiles/slices large images per channel/plane). Use <code>ChunkKind.MEMORY</code> only when you need channels together (like RGB here) or the full spatial extent (like thumbnails).</div></div>
 <div class="wc-flag wc-flag-blue"><span class="fi">💡</span><div>Use <code>INPUT</code> (<code>RecordSpec</code>) to skip unsupported images cleanly instead of raising errors, and read axes via <code>record.dim_order</code> rather than assuming one axis order.</div></div>
+<div class="wc-flag wc-flag-blue"><span class="fi">💡</span><div>Need outputs from another processor? Set <code>REQUIRED_PROCESSORS = ("raster-basic",)</code> (<code>LEAF</code> only) and read them from <code>record.features</code>.</div></div>
 </div>
 
 </div>

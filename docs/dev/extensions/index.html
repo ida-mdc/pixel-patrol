@@ -1029,7 +1029,8 @@
 </ul>
 <hr />
 <h2 id="processor">Processor</h2>
-<p>Implement <code>PixelPatrolProcessor</code> to compute new metrics on loaded records — all members are required: <code>NAME</code>, <code>DESCRIPTION</code>, <code>CHUNK_KIND</code>, <code>INPUT</code>, <code>OUTPUT</code>, <code>OUTPUT_SCHEMA</code>, <code>OUTPUT_SCHEMA_DESCRIPTIONS</code>, <code>run_chunk</code>, <code>get_aggregation</code>.</p>
+<p>Implement <code>PixelPatrolProcessor</code> to compute new metrics on loaded records — required members: <code>NAME</code>, <code>DESCRIPTION</code>, <code>CHUNK_KIND</code>, <code>INPUT</code>, <code>OUTPUT</code>, <code>OUTPUT_SCHEMA</code>, <code>OUTPUT_SCHEMA_DESCRIPTIONS</code>, <code>run_chunk</code>, <code>get_aggregation</code> (<code>REQUIRED_PROCESSORS</code> is optional).</p>
+<p>If your <code>LEAF</code> processor needs outputs from another <code>LEAF</code> processor, set <code>REQUIRED_PROCESSORS = ("other-processor",)</code>. Those processors run first and their chunk outputs are available in <code>record.features</code>.</p>
 <hr />
 <h2 id="viewer-plugin">Viewer plugin</h2>
 <p>A viewer plugin is a JS ES module rendered in the viewer with SQL access to the <code>pp_data</code> DuckDB table. Register its folder via the <code>pixel_patrol.viewer_extensions</code> entry point and add an <code>extension.json</code> manifest:</p>

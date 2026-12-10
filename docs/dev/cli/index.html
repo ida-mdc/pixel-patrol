@@ -1048,11 +1048,11 @@
 </tr>
 <tr>
 <td><code>--processors-include NAME</code></td>
-<td>Run only these processors by ID (e.g. raster-basic, thumbnail). If set, the exclude list is ignored. Repeatable.</td>
+<td>Run only these processors by ID (e.g. raster-basic, thumbnail). Required dependencies are enabled automatically. Cannot be combined with --processors-exclude. Repeatable.</td>
 </tr>
 <tr>
 <td><code>--processors-exclude NAME</code></td>
-<td>Skip these processors by ID. Repeatable.</td>
+<td>Skip these processors by ID (and any processors that depend on them). Cannot be combined with --processors-include. Repeatable.</td>
 </tr>
 <tr>
 <td><code>--slice-size DIM=SIZE</code></td>
