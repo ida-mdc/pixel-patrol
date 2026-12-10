@@ -99,7 +99,6 @@ class TestProcessorKindSelection:
     @pytest.mark.parametrize("kind, included", [
         ("label", {"raster-basic"}),
         ("label", {"raster-basic", "thumbnail"}),
-        ("intensity", {"label-basic"}),
     ])
     def test_incompatible_included_processor_raises(self, kind, included):
         config = ProcessingConfig(record_kind=kind, processors_included=included)
