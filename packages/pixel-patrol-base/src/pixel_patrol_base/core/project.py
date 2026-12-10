@@ -278,18 +278,21 @@ class Project:
         return self.output_path
 
 
-def _sanitize_failed_files(raw: list, base_dir: Optional[str]) -> list:
-    base = Path(base_dir) if base_dir and base_dir != "/" else None
+def _sanitize_failed_files(raw: list, base_dir: Optional[Path]) -> list:
+    is_root = base_dir is not None and bool(base_dir.anchor) and base_dir.parent == base_dir
+    base = base_dir if base_dir and not is_root else None
+    prefixes = tuple(dict.fromkeys(
+        f"{base_str}{sep}"
+        for base_str in (str(base), base.as_posix())
+        for sep in (os.sep, "/")
+    )) if base else ()
+
     def _sanitize(f: dict) -> dict:
         p = Path(f["path"])
         path = str(p.relative_to(base)) if base and p.is_relative_to(base) else f["path"]
         error = f["error"]
-        if base:
-            for base_str in dict.fromkeys([str(base), base_dir]):  # deduplicated, order-preserving
-                for sep in (os.sep, "/"):
-                    prefix = base_str + sep
-                    if prefix in error:
-                        error = error.replace(prefix, "<base_path>/")
+        for prefix in prefixes:
+            error = error.replace(prefix, "<base_path>/")
         return {**f, "path": path, "error": error}
     return [_sanitize(f) for f in raw]
 

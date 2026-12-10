@@ -29,6 +29,8 @@ Container loader: each dataset in the file becomes its own image.
 
 ## Installation
 
+Requires Python 3.12–3.13.
+
 ```bash
 uv pip install pixel-patrol-loader-bio
 ```

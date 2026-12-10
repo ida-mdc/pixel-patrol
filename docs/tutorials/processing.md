@@ -1,26 +1,9 @@
 # Processing
 
-!!! tip "Used the launcher instead?"
-    Double-click it to open the report manager in your browser, then click **+ New Report** to set up your project and start processing - no terminal needed.
+`pixel-patrol process` scans your images and writes a `.parquet` table of metadata, pixel stats, and thumbnails. Answer below to build your command (or use the launcher GUI via **+ New Report**).
 
-`pixel-patrol process` is the first step in the PixelPatrol workflow. It scans your images and produces a `.parquet` table containing everything PixelPatrol knows about your dataset - file metadata, image dimensions, and pixel statistics.
-
-Answer the questions below and we'll walk you through each decision together, building your command as we go. By the end you'll understand not just *what* to run, but *why* each flag is there.
-
-!!! warning "Make sure you're inside a virtual environment"
-    Before running any `pixel-patrol` command, activate the virtual environment where you installed it.
-    If you followed the uv instructions, run:
-    ```
-    source .venv/bin/activate        # macOS / Linux
-    .venv\Scripts\Activate.ps1       # Windows
-    ```
-    Not sure? Go through the [Installation tutorial](installation.md) first.
-
-!!! tip "Check what's installed"
-    Run `pixel-patrol list` to see which loaders and processors are available in your environment.
-
-!!! tip "Explore all options first"
-    Before going through the questions, it's worth running `pixel-patrol process --help` to see every available flag and its default. The wizard covers all of them, but `--help` gives you the full picture at a glance.
+!!! note "Before you run"
+    Activate your virtual environment first (see [Installation](installation.md)). Run `pixel-patrol list` to check installed loaders/processors, or `pixel-patrol process --help` for all flags.
 
 ---
 
@@ -50,14 +33,8 @@ Answer the questions below and we'll walk you through each decision together, bu
   <div class="wiz-step wiz-visible" id="pws-base_dir">
     <div class="wiz-step-q">📁 Where are your images?</div>
     <div class="wiz-step-hint">
-      This is the root folder of your dataset - the <code>BASE_DIRECTORY</code> argument in the command.
-      PixelPatrol will scan it recursively, so you don't need to list subdirectories separately.
-      Use an absolute path (e.g. <code>/data/my-experiment/</code>) or a path relative to where you'll run the command.
-      No images of your own yet? Download the small
-      <a href="https://syncandshare.desy.de/index.php/s/zQjryd2qmZG4Gc7/download"><code>bbbc006_stacks.tar.gz</code></a>
-      example dataset (U2OS cell focus series from BBBC006, 4 focus conditions, ~75 MB), extract it and point
-      <code>BASE_DIRECTORY</code> at the extracted <code>bbbc006_stacks/</code> folder to follow along. It's the very dataset behind the
-      <a href="https://pixelpatrol.app/viewer/?data=../example.parquet" target="_blank">example interactive report</a>.
+      Root folder of your dataset (<code>BASE_DIRECTORY</code>, scanned recursively).
+      Need sample data? Download <a href="https://syncandshare.desy.de/index.php/s/zQjryd2qmZG4Gc7/download"><code>bbbc006_stacks.tar.gz</code></a> (~75 MB) used in the <a href="https://pixelpatrol.app/viewer/?data=../example.parquet" target="_blank">example report</a>.
     </div>
     <input class="wiz-input" type="text" id="pwi-base_dir"
            placeholder="/path/to/images/"
@@ -68,10 +45,7 @@ Answer the questions below and we'll walk you through each decision together, bu
   <div class="wiz-step wiz-hidden" id="pws-loader">
     <div class="wiz-step-q">🔬 What format are your images?</div>
     <div class="wiz-step-hint">
-      PixelPatrol uses <strong>loaders</strong> to open image files and extract their content. This sets the <code>--loader</code> flag
-      and determines what ends up in your table: without a loader you only get basic file system info (names, sizes, extensions);
-      with one you also get image dimensions, pixel type, acquisition metadata, and the pixel data needed for statistics and thumbnails.
-      Choose the one that matches your file format.
+      Sets <code>--loader</code>. Pick the loader for your format (without one, only basic file info is collected).
     </div>
     <div class="wiz-options">
       <label class="wiz-option">
@@ -165,10 +139,7 @@ Answer the questions below and we'll walk you through each decision together, bu
   <div class="wiz-step wiz-hidden" id="pws-file_exts">
     <div class="wiz-step-q">🗃️ Restrict to specific file extensions? <span class="wiz-optional">(optional)</span></div>
     <div class="wiz-step-hint">
-      By default the loader processes all file formats it supports. If your folder contains mixed file types
-      and you only want to process some of them, list the extensions here - each becomes a <code>-e</code> flag.
-      Leave blank to process everything the loader supports.
-      Example: <code>tif, nd2, czi</code>
+      Leave blank to process every format the loader supports, or list comma-separated extensions (<code>-e</code>), e.g. <code>tif, nd2, czi</code>.
     </div>
     <input class="wiz-input" type="text" id="pwi-file_exts"
            placeholder="tif, nd2, czi"
@@ -179,11 +150,7 @@ Answer the questions below and we'll walk you through each decision together, bu
   <div class="wiz-step wiz-hidden" id="pws-conditions">
     <div class="wiz-step-q">🗂️ Do you have multiple experimental conditions or groups?</div>
     <div class="wiz-step-hint">
-      Use this if your images are organized into subfolders - one per condition, batch, or timepoint.
-      Specifying subfolders does two things: it <strong>limits processing to only those folders</strong> (others are ignored),
-      and it sets each one as a <strong>labeled group</strong> in the interactive report, shown in different colors for easy comparison.
-      This grouping is the default - you can always regroup interactively in the viewer later.
-      If you skip this, all images under the base folder are processed as one group.
+      If your images are split into condition/batch subfolders, selecting them limits processing to those folders and sets them as the default groups in the viewer.
     </div>
     <div class="wiz-options wiz-options-row">
       <label class="wiz-option">
@@ -216,10 +183,7 @@ Answer the questions below and we'll walk you through each decision together, bu
   <div class="wiz-step wiz-hidden" id="pws-output">
     <div class="wiz-step-q">💾 Where should the output parquet (PixelPatrol table) be saved?</div>
     <div class="wiz-step-hint">
-      A path (relative or absolute) for the output <code>.parquet</code> file - set by <code>-o</code>.
-      This file holds all image metadata, pixel statistics, and thumbnails, and can be shared with collaborators
-      who can open it in the <a href="https://pixelpatrol.app/viewer/" target="_blank">online viewer</a> without installing anything.
-      See the <a href="../../privacy/">privacy policy</a> for what's included before sharing it.
+      Output <code>.parquet</code> path (<code>-o</code>). Check the <a href="../../privacy/">privacy policy</a> before sharing it.
     </div>
     <input class="wiz-input" type="text" id="pwi-output"
            value="results.parquet"
@@ -254,10 +218,7 @@ Answer the questions below and we'll walk you through each decision together, bu
   <div class="wiz-step wiz-hidden" id="pws-cluster">
     <div class="wiz-step-q">🖥️ Are you running on an HPC cluster?</div>
     <div class="wiz-step-hint">
-      PixelPatrol processes images in parallel using <a href="https://www.dask.org/" target="_blank">Dask</a>.
-      On a local machine it auto-detects a sensible number of workers based on your CPUs and RAM - no configuration needed.
-      On a cluster you can harness many more resources, which makes a real difference for large datasets
-      with thousands of images or very large volumes.
+      Processing runs in parallel via <a href="https://www.dask.org/" target="_blank">Dask</a> (auto-configured locally).
     </div>
     <div class="wiz-options wiz-options-row">
       <label class="wiz-option">
@@ -277,11 +238,7 @@ Answer the questions below and we'll walk you through each decision together, bu
   <div class="wiz-step wiz-hidden" id="pws-slurm">
     <div class="wiz-step-q">Is your cluster managed by SLURM?</div>
     <div class="wiz-step-hint">
-      SLURM is the most widely used job scheduler on HPC clusters.
-      If your cluster uses it, <code>pixel-patrol-slurm</code> handles everything: it submits worker jobs,
-      waits for them to come online, runs the processing, and cleans up - all in one command.
-      If you're using a different setup (e.g. you already have a running Dask cluster), choose the second option
-      and provide the scheduler address instead.
+      <code>pixel-patrol-slurm</code> submits and manages SLURM Dask workers automatically; otherwise pass an existing Dask scheduler URL.
     </div>
     <div class="wiz-options wiz-options-row">
       <label class="wiz-option">

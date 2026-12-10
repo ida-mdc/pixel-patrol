@@ -163,14 +163,29 @@ def test_output_written(mock_project_name: str, tmp_path: Path, files: list, exp
 
 
 def test_sanitize_failed_files_removes_base_from_path_and_error():
-    raw = [{"path": "/data/project/img.tif", "error": f"corrupt: /data/project{os.sep}img.tif"}]
-    result = _sanitize_failed_files(raw, "/data/project")
+    base = Path("/data/project")
+    raw = [{"path": str(base / "img.tif"), "error": f"corrupt: {base}{os.sep}img.tif"}]  # as the OS spells the path
+    result = _sanitize_failed_files(raw, base)
     assert result[0]["path"] == "img.tif"
-    assert "/data/project" not in result[0]["error"]
+    assert str(base) not in result[0]["error"]
     assert "<base_path>/" in result[0]["error"]
+
+
+def test_sanitize_failed_files_removes_posix_base_from_error(tmp_path: Path):
+    raw = [{"path": str(tmp_path / "img.tif"), "error": f"corrupt: {tmp_path.as_posix()}/img.tif"}]
+    result = _sanitize_failed_files(raw, tmp_path)
+    assert result[0]["path"] == "img.tif"
+    assert result[0]["error"] == "corrupt: <base_path>/img.tif"
+
+
+def test_sanitize_failed_files_ignores_a_root_base_dir(tmp_path: Path):
+    for root in dict.fromkeys([Path("/"), Path(tmp_path.anchor)]):
+        file_path = str(root / "data" / "img.tif")
+        raw = [{"path": file_path, "error": f"corrupt: {file_path}"}]
+        assert _sanitize_failed_files(raw, root) == raw
 
 
 def test_sanitize_failed_files_path_outside_base_left_unchanged():
     raw = [{"path": "/other/img.tif", "error": "error"}]
-    result = _sanitize_failed_files(raw, "/data/project")
+    result = _sanitize_failed_files(raw, Path("/data/project"))
     assert result[0]["path"] == "/other/img.tif"
