@@ -47,13 +47,17 @@ jobs:
           if-no-files-found: error
 
   test-packages:
-    name: Test Python Packages (${{ matrix.os }})
+    name: Test Python Packages (${{ matrix.os }}, py${{ matrix.python-version }})
     needs: build-viewer
     strategy:
       fail-fast: false
       matrix:
         # If on main (push) OR PR targeting main -> test on 3 OSes, else only ubuntu
         os: ${{ fromJson( (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main')) && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest"]' ) }}
+        python-version: ['3.12']
+        include:
+          - os: ubuntu-latest
+            python-version: '3.13'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -74,13 +78,15 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          python-version: ${{ matrix.python-version }}
 
       - name: Set up uv
         uses: astral-sh/setup-uv@v4
 
       - name: Run package tests
         shell: bash
+        env:
+          UV_PYTHON: ${{ matrix.python-version }}
         run: |
           set -euo pipefail
           shopt -s nullglob
@@ -138,7 +144,7 @@ jobs:
           done
 
           {
-            echo "### Python Tests (${{ matrix.os }})"
+            echo "### Python Tests (${{ matrix.os }}, py${{ matrix.python-version }})"
             printf '%b' "$summary"
           } >> "$GITHUB_STEP_SUMMARY"
 
