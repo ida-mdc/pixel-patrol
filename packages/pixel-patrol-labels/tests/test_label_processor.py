@@ -4,7 +4,10 @@ import numpy as np
 import pytest
 import dask.array as da
 
+from pixel_patrol_base.core.processing_config import ProcessingConfig
+from pixel_patrol_base.core.project import _filter_processors
 from pixel_patrol_base.core.record import record_from
+from pixel_patrol_base.plugin_registry import discover_processor_plugins
 from pixel_patrol_labels.plugins.processors.label_processor import (
     LabelProcessor,
 )
@@ -296,3 +299,15 @@ def test_multiple_chunks_aggregation_not_supported(proc):
             match="Aggregation across multiple label chunks is not supported yet",
         ):
             fn([row, row], ())
+
+
+# ---------------------------------------------------------------------------
+# Processor selection
+# ---------------------------------------------------------------------------
+
+
+def test_label_processor_included_in_intensity_mode_raises():
+    config = ProcessingConfig(record_kind="intensity", processors_included={LabelProcessor.NAME})
+
+    with pytest.raises(ValueError, match="not compatible with record kind"):
+        _filter_processors(discover_processor_plugins(), config)
