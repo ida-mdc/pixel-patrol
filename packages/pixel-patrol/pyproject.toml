@@ -8,7 +8,7 @@ license-files = ["LICENSE"]
 authors = [
     { name = "Helmholtz Imaging Engineering & Support Unit MDC" }
 ]
-# Cap <3.14 while pixel-patrol-loader-bio lacks Python 3.14 wheels (h5py==3.14.0, aicspylibczi)
+# Cap <3.14 while pixel-patrol-loader-bio lacks Python 3.14 wheels (aicspylibczi)
 requires-python = ">=3.12,<3.14"
 
 dependencies = [
