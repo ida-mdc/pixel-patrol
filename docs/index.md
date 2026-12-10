@@ -34,7 +34,7 @@ source .venv/bin/activate   # Windows: .venv\Scripts\Activate.ps1
 uv pip install pixel-patrol
 ```
 
-Requires Python 3.12+. See [Installation](installation.md) for more options.
+Requires Python 3.12–3.13. See [Installation](installation.md) for more options.
 
 ---
 

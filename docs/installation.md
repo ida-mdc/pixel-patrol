@@ -1,6 +1,6 @@
 # Installation
 
-Choose one: the one-click app (no terminal needed), or an install from the terminal (Python 3.12+).
+Choose one: the one-click app (no terminal needed), or an install from the terminal (Python 3.12–3.13).
 
 ---
 

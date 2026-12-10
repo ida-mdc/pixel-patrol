@@ -20,7 +20,7 @@ Image datasets are rarely as clean or consistent as they appear. PixelPatrol sca
 
 **No terminal?** Use the one-click app instead: [install guide](https://pixelpatrol.app/docs/latest/tutorials/installation/). It runs PixelPatrol in your browser, with no terminal commands or Python API.
 
-**Terminal:** requires Python 3.12+. We recommend [uv](https://docs.astral.sh/uv/):
+**Terminal:** requires Python 3.12–3.13. We recommend [uv](https://docs.astral.sh/uv/):
 
 ```bash
 uv venv --python 3.12 .venv
