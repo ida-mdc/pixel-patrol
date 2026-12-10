@@ -2,6 +2,7 @@ import {
   queryLabelIds,
   buildLabelIdSelector,
   filteredLabelAreasExpr,
+  querySizeUnit,
 } from './shared.js';
 
 const METRICS = [
@@ -197,6 +198,8 @@ async function renderStatistics(container, ctx, excludedIds = []) {
     engine,
   } = ctx.plot;
 
+  const unit = await querySizeUnit(ctx);
+
   // Build the data source for the current ID selection.
   const source = buildSource(ctx, metrics, excludedIds);
 
@@ -328,7 +331,7 @@ async function renderStatistics(container, ctx, excludedIds = []) {
         catSql: ctx.sql.groupCol(),
         catLabel: groupingLabel(''),
 
-        yLabel: 'Size (pixels / voxels)',
+        yLabel: `Size (${unit})`,
 
         title,
 
@@ -362,7 +365,7 @@ async function renderStatistics(container, ctx, excludedIds = []) {
 
       headers: [
         'Metric',
-        'Value (pixels / voxels)',
+        `Value (${unit})`,
       ],
 
       rows: noVariance.map(({ label, value }) => [

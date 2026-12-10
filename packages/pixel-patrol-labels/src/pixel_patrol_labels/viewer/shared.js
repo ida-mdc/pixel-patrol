@@ -143,6 +143,29 @@ return `len(${filteredLabelIdsExpr(excludedIds)})`;
 
 
 /**
+ * Size unit for the active data selection: pixels (2D), voxels (3D) or both.
+ *
+ * An image counts as 3D only if its Z axis has more than one slice.
+ */
+export async function querySizeUnit(ctx) {
+  if (!ctx.schema.allCols.includes('size_Z')) {
+    return 'pixels';
+  }
+
+  const [row] = await ctx.queryRows(`
+    SELECT
+      bool_or(coalesce("size_Z", 1) > 1)  AS any_3d,
+      bool_and(coalesce("size_Z", 1) > 1) AS all_3d
+    FROM pp_data
+    ${ctx.sql.andWhere(ctx.where, '"label_areas" IS NOT NULL')}
+  `);
+
+  if (!row?.any_3d) return 'pixels';
+  return row.all_3d ? 'voxels' : 'pixels / voxels';
+}
+
+
+/**
  * Build a shared container for widget controls.
  */
 export function buildControlsContainer(container) {

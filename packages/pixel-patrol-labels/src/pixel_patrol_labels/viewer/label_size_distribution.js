@@ -13,6 +13,7 @@ import {
   filteredLabelAreasExpr,
   buildControlsContainer,
   buildToggle,
+  querySizeUnit,
 } from './shared.js';
 
 /**
@@ -197,12 +198,12 @@ function buildTraces(ctx, histogram, logarithmic) {
 /**
  * Shared plot layout.
  */
-function buildLayout(ctx, logarithmic, mini = false) {
+function buildLayout(ctx, logarithmic, mini = false, unit = 'pixels / voxels') {
   return {
     xaxis: {
       title: mini
         ? 'Label size'
-        : 'Label size (pixels / voxels)',
+        : `Label size (${unit})`,
 
       type: logarithmic ? 'log' : 'linear',
       tickformat: '~s',
@@ -337,6 +338,7 @@ export default {
 
   async overviewMessage(ctx) {
     const stats = await querySizeStats(ctx);
+    const unit = await querySizeUnit(ctx);
 
     if (!stats.total) {
       return 'No label data available.';
@@ -347,7 +349,7 @@ export default {
         `All <strong>${stats.total.toLocaleString()}</strong> ` +
         'label occurrences have a size of ' +
         `<strong>${stats.min.toLocaleString()}</strong> ` +
-        'pixels / voxels.'
+        `${unit}.`
       );
     }
 
@@ -356,7 +358,7 @@ export default {
       'with sizes ranging from ' +
       `<strong>${stats.min.toLocaleString()}</strong> to ` +
       `<strong>${stats.max.toLocaleString()}</strong> ` +
-      'pixels / voxels.'
+      `${unit}.`
     );
   },
 
@@ -393,6 +395,7 @@ export default {
 async render(container, ctx) {
   // Query available label IDs.
   const labelIds = await queryLabelIds(ctx);
+  const unit = await querySizeUnit(ctx);
 
   const { controls, logToggle, binSlider } =
     buildControls(container);
@@ -450,7 +453,7 @@ async render(container, ctx) {
         ctx.plot.invariantTable(plotRoot, {
           title: 'Label sizes with no variance',
           headers: [
-            'Label size (pixels / voxels)',
+            `Label size (${unit})`,
             'Number of label occurrences',
           ],
           rows: invariantRows(stats),
@@ -485,7 +488,7 @@ async render(container, ctx) {
       await ctx.plot.append(
         plotRoot,
         buildTraces(ctx, histogram, logarithmic),
-        buildLayout(ctx, logarithmic)
+        buildLayout(ctx, logarithmic, false, unit)
       );
 
     } finally {

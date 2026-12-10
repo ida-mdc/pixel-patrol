@@ -7,6 +7,7 @@ import {
   sortLabelIds,
   buildControlsContainer,
   buildToggle,
+  querySizeUnit,
 } from './shared.js';
 
 // ---------------------------------------------------------------------------
@@ -132,10 +133,10 @@ function buildSeries(ctx) {
 // Formatting and invariant tables
 // ---------------------------------------------------------------------------
 
-function sizeLabel(relative) {
+function sizeLabel(relative, unit) {
   return relative
     ? 'Relative label size (%)'
-    : 'Label size (pixels / voxels)';
+    : `Label size (${unit})`;
 }
 
 
@@ -148,13 +149,13 @@ function formatSize(value, relative) {
 }
 
 
-function renderInvariantTable(container, ctx, stats, relative) {
+function renderInvariantTable(container, ctx, stats, relative, unit) {
   const grouped = ctx.groups.length > 1;
 
   const headers = [
     'Label ID',
     ...(grouped ? ['Group'] : []),
-    sizeLabel(relative),
+    sizeLabel(relative, unit),
     'Occurrences',
   ];
 
@@ -193,7 +194,8 @@ async function renderDistribution(
   ctx,
   source,
   stats,
-  relative
+  relative,
+  unit
 ) {
   const summary = getSummary(stats);
 
@@ -203,7 +205,7 @@ async function renderDistribution(
   }
 
   if (summary.min === summary.max) {
-    renderInvariantTable(container, ctx, stats, relative);
+    renderInvariantTable(container, ctx, stats, relative, unit);
     return;
   }
 
@@ -214,7 +216,7 @@ async function renderDistribution(
     catSql: 'CAST(label_id AS VARCHAR)',
     catLabel: 'Label ID',
 
-    yLabel: sizeLabel(relative),
+    yLabel: sizeLabel(relative, unit),
     title: 'Label Size Distribution per ID',
 
     series: buildSeries(ctx),
@@ -235,7 +237,7 @@ async function renderDistribution(
       },
 
       yaxis: {
-        title: sizeLabel(relative),
+        title: sizeLabel(relative, unit),
         rangemode: 'tozero',
         tickformat: relative ? '.1%' : '~s',
       },
@@ -418,6 +420,7 @@ export default {
   async render(container, ctx) {
     // Query available label IDs.
     const labelIds = await queryLabelIds(ctx);
+    const unit = await querySizeUnit(ctx);
 
     const {
       controls,
@@ -482,7 +485,8 @@ export default {
           ctx,
           source,
           stats,
-          relative
+          relative,
+          unit
         );
 
       } finally {

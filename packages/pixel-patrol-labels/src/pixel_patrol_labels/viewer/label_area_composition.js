@@ -2,6 +2,7 @@ import {
 sortLabelIds,
 buildControlsContainer,
 buildToggle,
+querySizeUnit,
 } from './shared.js';
 
 
@@ -90,7 +91,7 @@ return {
 // Plot traces
 // ---------------------------------------------------------------------------
 
-function buildTraces(ctx, data, relative, mini = false) {
+function buildTraces(ctx, data, relative, mini = false, unit = 'pixels / voxels') {
 return data.ids.map((id, index) => {
     const absoluteAreas = data.groups.map(group =>
     data.areas.get(group)?.get(id) ?? 0
@@ -136,7 +137,7 @@ return data.ids.map((id, index) => {
         hovertemplate:
         '%{customdata[0]}<br>' +
         'Label ID: ' + id + '<br>' +
-        'Absolute area: %{customdata[1]:,d} px/voxels<br>' +
+        `Absolute area: %{customdata[1]:,d} ${unit}<br>` +
         'Relative area: %{customdata[2]:.2%}' +
         '<extra></extra>',
     }),
@@ -149,7 +150,7 @@ return data.ids.map((id, index) => {
 // Plot layout
 // ---------------------------------------------------------------------------
 
-function buildLayout(ctx, data, relative, mini = false) {
+function buildLayout(ctx, data, relative, mini = false, unit = 'pixels / voxels') {
 const groupLabels = data.groups.map(group =>
     ctx.groupLabel(group)
 );
@@ -170,8 +171,8 @@ return {
         text: mini
             ? ''
             : relative
-            ? 'Percentage of pixels / voxels'
-            : 'Number of pixels / voxels',
+            ? `Percentage of ${unit}`
+            : `Number of ${unit}`,
         standoff: 10,
         },
 
@@ -235,7 +236,7 @@ return {
 // Full plot
 // ---------------------------------------------------------------------------
 
-function renderComposition(container, ctx, data, relative) {
+function renderComposition(container, ctx, data, relative, unit) {
 if (!data.ids.length || !data.groups.length) {
     container.textContent = 'No label area data available.';
     return;
@@ -243,8 +244,8 @@ if (!data.ids.length || !data.groups.length) {
 
 return ctx.plot.append(
     container,
-    buildTraces(ctx, data, relative),
-    buildLayout(ctx, data, relative)
+    buildTraces(ctx, data, relative, false, unit),
+    buildLayout(ctx, data, relative, false, unit)
 );
 }
 
@@ -350,6 +351,7 @@ async overviewPlot(container, ctx) {
 async render(container, ctx) {
     const rows = await queryLabelAreas(ctx);
     const data = prepareData(ctx, rows);
+    const unit = await querySizeUnit(ctx);
 
     if (!data.ids.length || !data.groups.length) {
     container.textContent = 'No label area data available.';
@@ -382,7 +384,8 @@ async render(container, ctx) {
         plotRoot,
         ctx,
         data,
-        relative
+        relative,
+        unit
     );
     }
 
