@@ -80,21 +80,21 @@ def test_all_processors_raising_still_produces_metadata_row(monkeypatch):
 
 
 def test_one_processor_raising_leaves_the_others_output_intact(monkeypatch):
-    monkeypatch.setattr(BasicMetricsProcessor, "run_chunk", _raise)
+    monkeypatch.setattr(HistogramProcessor, "run_chunk", _raise)
 
     record = _real_record()
     result = _run_record(record, record.data, (0, 0), 0, None, PROCESSORS, ProcessingConfig(), "/data/x.tif")
 
-    assert result.leaf_rows, "HistogramProcessor should still have produced a leaf row"
-    assert "histogram_min" in result.leaf_rows[0]
-    assert "min_intensity" not in result.leaf_rows[0]  # the raising processor contributed nothing
+    assert result.leaf_rows, "BasicMetricsProcessor should still have produced a leaf row"
+    assert "min_intensity" in result.leaf_rows[0]
+    assert "histogram_min" not in result.leaf_rows[0]  # the raising processor contributed nothing
     assert result.chunk_rows, "ThumbnailProcessor (memory-kind) is unaffected by the leaf-kind failure"
 
     obs_rows = _rollup([result], PROCESSORS, ProcessingConfig().slice_size)
     assert len(obs_rows) == 1
     assert obs_rows[0]["num_pixels"] == 4096
-    assert "histogram_min" in obs_rows[0]
-    assert "min_intensity" not in obs_rows[0]
+    assert "min_intensity" in obs_rows[0]
+    assert "histogram_min" not in obs_rows[0]
 
 
 def test_downstream_processor_receives_upstream_features():
@@ -120,6 +120,49 @@ def test_downstream_processor_receives_upstream_features():
     assert result.leaf_rows[0]["upstream_val"] == 42
     assert result.leaf_rows[0]["downstream_val"] == 84
     assert result.warnings == {}
+
+
+def test_processor_only_sees_declared_dependency_features():
+    """record.features exposes only direct REQUIRED_PROCESSORS outputs, not undeclared earlier processors."""
+    seen: dict[str, dict] = {}
+
+    class A(MockLeafProcessor):
+        def run_chunk(self, record):
+            seen["a"] = dict(record.features)
+            return {"a_val": 1}
+
+    class B(MockLeafProcessor):
+        REQUIRED_PROCESSORS = ("a",)
+
+        def run_chunk(self, record):
+            seen["b"] = dict(record.features)
+            return {"b_val": 2}
+
+    class C(MockLeafProcessor):
+        REQUIRED_PROCESSORS = ("b",)
+
+        def run_chunk(self, record):
+            seen["c"] = dict(record.features)
+            return {"c_val": 3}
+
+    class Independent(MockLeafProcessor):
+        def run_chunk(self, record):
+            seen["ind"] = dict(record.features)
+            return {"ind_val": 4}
+
+    record = _real_record(shape=(8, 8), dim_order="YX")
+    procs = [
+        A("a", {"a_val": int}),
+        B("b", {"b_val": int}),
+        C("c", {"c_val": int}),
+        Independent("ind", {"ind_val": int}),
+    ]
+    _run_record(record, record.data, (0, 0), 0, None, procs, ProcessingConfig(), "/data/x.tif")
+
+    assert seen["a"] == {}
+    assert seen["b"] == {"a_val": 1}
+    assert seen["c"] == {"b_val": 2}        # does not leak undeclared grandparent A
+    assert seen["ind"] == {}                # does not leak any earlier processor
 
 
 @pytest.mark.parametrize("up_fn", [

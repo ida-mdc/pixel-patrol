@@ -711,31 +711,40 @@ def _process_memory_chunk(
             chunk_rows[proc.NAME] = row
 
     # LEAF pass
-    leaf_procs: List[Any] = []
+    leaf_plan: List[Tuple[Any, Tuple[str, ...]]] = []
     matched_leaf: Set[str] = set()
     for p in processors:
         if getattr(p, "CHUNK_KIND", None) != ChunkKind.LEAF:
             continue
         if not is_record_matching_processor(mem_record, p.INPUT):
             continue
-        if not set(getattr(p, "REQUIRED_PROCESSORS", ()) or ()).issubset(matched_leaf):
+        deps = tuple(getattr(p, "REQUIRED_PROCESSORS", ()) or ())
+        if not set(deps).issubset(matched_leaf):
             continue
-        leaf_procs.append(p)
+        leaf_plan.append((p, deps))
         matched_leaf.add(p.NAME)
     leaf_rows: List[dict] = []
 
     for leaf_arr, leaf_global_origin in _iter_leaf_blocks(arr, dim_order, config.slice_size, mem_origin):
         leaf_record = _build_record(mem_record, leaf_arr, leaf_global_origin)
         leaf_row: dict = {}
-        succeeded: Set[str] = set()
-        for proc in leaf_procs:
-            deps = tuple(getattr(proc, "REQUIRED_PROCESSORS", ()) or ())
-            missing_dep = next((d for d in deps if d not in succeeded), None)
-            if missing_dep is not None:
-                msg = f"Processor '{proc.NAME}' skipped: dependency '{missing_dep}' produced no output"
-                chunk_warnings[msg] = chunk_warnings.get(msg, 0) + 1
-                continue
-            proc_record = replace(leaf_record, features=dict(leaf_row)) if leaf_row else leaf_record
+        proc_outputs: Dict[str, dict] = {}
+        for proc, deps in leaf_plan:
+            if deps:
+                missing_dep = next((d for d in deps if d not in proc_outputs), None)
+                if missing_dep is not None:
+                    msg = f"Processor '{proc.NAME}' skipped: dependency '{missing_dep}' produced no output"
+                    chunk_warnings[msg] = chunk_warnings.get(msg, 0) + 1
+                    continue
+                if len(deps) == 1:
+                    proc_features = dict(proc_outputs[deps[0]])
+                else:
+                    proc_features = {}
+                    for d in deps:
+                        proc_features.update(proc_outputs[d])
+                proc_record = replace(leaf_record, features=proc_features)
+            else:
+                proc_record = leaf_record
             try:
                 _t = time.perf_counter()
                 row = proc.run_chunk(proc_record)
@@ -745,7 +754,7 @@ def _process_memory_chunk(
                 continue
             if row:
                 leaf_row.update(row)
-                succeeded.add(proc.NAME)
+                proc_outputs[proc.NAME] = row
         if leaf_row:
             _stamp_coordinates_to_row(leaf_row, dim_order, leaf_global_origin, leaf_arr.shape)
             leaf_rows.append(leaf_row)

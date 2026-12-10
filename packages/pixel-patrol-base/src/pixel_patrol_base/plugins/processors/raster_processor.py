@@ -351,6 +351,7 @@ class BasicMetricsProcessor(RasterProcessor):
 class HistogramProcessor(RasterProcessor):
     NAME        = "raster-histogram"
     DESCRIPTION = "Computes a per-image intensity histogram, merging per-chunk histograms onto a shared value range."
+    REQUIRED_PROCESSORS = ("raster-basic",)
     METRICS = (
         RasterMetricSpec(name=MetricNames.HISTOGRAM_MIN,       data_type=np.float32, aggregate_rows=_scalar_rows_agg(np.nanmin),
                          description="Lower bound of the histogram's value range."),

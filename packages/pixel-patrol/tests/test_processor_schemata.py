@@ -107,15 +107,19 @@ def test_all_processors_return_dict():
     record = loader.load(str(tif_path))
 
     processors = resolve_processor_dependencies(discover_processor_plugins())
-    features = {}
+    outputs_by_proc = {}
     for processor in processors:
         if not is_record_matching_processor(record, processor.INPUT):
             continue
 
-        proc_record = replace(record, features=dict(features)) if features else record
+        deps = tuple(getattr(processor, "REQUIRED_PROCESSORS", ()) or ())
+        proc_features = {}
+        for dep in deps:
+            proc_features.update(outputs_by_proc.get(dep, {}))
+        proc_record = replace(record, features=proc_features) if proc_features else record
         result = processor.run_chunk(proc_record)
         assert isinstance(result, dict), (
             f"Processor '{processor.NAME}' returned {type(result).__name__} "
             f"instead of dict. Processors must return Dict from run_chunk()."
         )
-        features.update(result)
+        outputs_by_proc[processor.NAME] = result
