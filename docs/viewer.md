@@ -1,65 +1,28 @@
 # Viewer
 
-The PixelPatrol viewer is a browser-based interactive dashboard for exploring `.parquet` tables. It is built with [DuckDB](https://duckdb.org/) and [Plotly](https://plotly.com/javascript/) and runs in two modes:
-
-- **Static** - the viewer runs entirely using DuckDB WASM with no server. Used when opening the [hosted viewer](https://pixelpatrol.app/viewer/) or a static HTML file built with `pixel-patrol build-viewer-html`.
-- **Python-served** - `pixel-patrol view` starts a local HTTP server backed by native DuckDB. SQL queries run server-side, making it significantly faster for large files.
+The PixelPatrol viewer is a browser dashboard for `.parquet` tables, powered by [DuckDB](https://duckdb.org/) and [Plotly](https://plotly.com/javascript/).
 
 ---
 
 ## Opening a table
 
-**From the command line:**
+The viewer runs in two modes:
 
-```bash
-pixel-patrol view results.parquet
-```
-
-Starts a local HTTP server backed by native DuckDB and opens the viewer in your browser. Recommended for large files - SQL queries run server-side rather than in the browser.
-
-**From the hosted viewer:**
-
-Open [pixelpatrol.app/viewer](https://pixelpatrol.app/viewer/) and drag and drop your `.parquet` file, or use the file picker.
-
-**From a built static viewer:**
-
-Build a viewer file and open it alongside your parquet:
-
-```bash
-pixel-patrol build-viewer-html -o viewer.html
-```
-
-By default this writes a **light** file (~7 MB): it inlines the viewer's own
-JS/CSS but loads the large DuckDB WASM engine from a CDN (jsdelivr), so it works
-for any installed version and needs an internet connection only for DuckDB.
-
-For a fully **self-contained** file that works with no network access, pass
-`--offline` (this inlines all JS/CSS/WASM too, producing a large ~50 MB+ file):
-
-```bash
-pixel-patrol build-viewer-html -o viewer.html --offline
-```
-
-Open `viewer.html` in any browser and load your parquet from there. To share with someone, send them both files. See the [privacy policy](privacy.md) for what's included in the parquet file before sharing it.
-
-**Hosted on a static server:**
-
-Deploy a viewer site folder and load a remote parquet via URL parameter:
-
-```bash
-pixel-patrol build-viewer-html -o site/
-# the viewer is in site/viewer/; deploy site/ to any static host, then open:
-# https://your-host.com/site/viewer/?data=https://your-host.com/results.parquet
-```
-
-**Via URL parameter (hosted viewer):**
-
-```
-https://pixelpatrol.app/viewer/?data=https://your-server.com/results.parquet
-```
+- **Python-served (recommended for large files):** `pixel-patrol view` starts a local Python HTTP server backed by native DuckDB (SQL runs server-side).
+  ```bash
+  pixel-patrol view results.parquet
+  ```
+- **Static (browser-only, no server):** runs locally in your browser using DuckDB WASM — no data is uploaded, but browser memory limits it to a few GB.
+  - **Hosted viewer:** open [pixelpatrol.app/viewer](https://pixelpatrol.app/viewer/) and drop in your `.parquet` file, or pass `?data=<url>`.
+  - **Built HTML / static site:** package the viewer for sharing or hosting (see the [Sharing tutorial](tutorials/sharing.md)):
+    ```bash
+    pixel-patrol build-viewer-html -o viewer.html            # light (~7 MB, DuckDB WASM via CDN)
+    pixel-patrol build-viewer-html -o viewer.html --offline  # fully offline (~50 MB+)
+    pixel-patrol build-viewer-html -o site/                  # static site folder (site/viewer/)
+    ```
 
 !!! warning
-    The static viewer may not be able to load parquet files larger than a few GB. Use `pixel-patrol view` for large tables.
+    Static mode may fail on `.parquet` files larger than a few GB — use `pixel-patrol view` for large tables. Check the [privacy policy](privacy.md) before sharing a table.
 
 ---
 
@@ -85,50 +48,38 @@ The topbar has an **Overview / Full** toggle.
 
 ## Available widgets
 
+See the [Interactive Report tutorial](tutorials/interactive_report.md) for screenshots and what to look for in each widget.
+
 | ID | Widget | Description |
 |---|---|---|
-| `summary` | File Data Summary | Dataset-wide KPIs (file/image counts, total size, file extensions, common base path) plus a per-group breakdown table when grouped. Quick overview of dataset composition. |
-| `image-table` | Image Table | Sortable, searchable table of full-image statistics - one row per image, no per-slice or per-channel rows. |
-| `file-stats` | File Statistics | File count and total size by extension, file size distribution, and modification timeline. Properties with no variance across files are shown as a summary table instead of a chart. |
-| `sunburst` | File Structure Sunburst | Interactive sunburst chart of the file and folder hierarchy, sized by file count or total file size. Click to zoom in; click the center to zoom out. |
-| `metadata` | Metadata | Distribution of pixel data types (`dtype`) and dimension orderings (`dim_order`) per group. Also lists properties shared by all images and available dimension ranges. Requires loader metadata. |
-| `dim-size` | Dimensionality | Distributions of image dimension sizes (X, Y, Z, T, C, ...) across the dataset. X/Y scatter plot plus per-dimension strip plots. Useful for spotting size mismatches between groups. |
-| `histogram` | Pixel Value Histograms | Per-group mean pixel intensity histogram (256 bins per image, area-normalized). Integer and float images are shown in separate plots if the dataset contains both. Integer plots can be toggled between actual pixel values and a dtype-normalized range (0 to 1 for uint, -1 to 1 for int) for comparison across bit depths. Reveals clipping, exposure differences, and bit-depth artifacts. |
-| `mosaic` | Image Thumbnails | Thumbnail grid, one thumbnail per image. Sortable by any metric (e.g. `mean_intensity`, `laplacian_variance`) to surface visual outliers. Border colors indicate group membership. |
-| `violin-basic` | Pixel Value Statistics | Violin and box plots comparing pixel statistics (`mean_intensity`, `std_intensity`, `min_intensity`, `max_intensity`) across groups. By default each point is one image; use the **Slice by** toggles to switch to one point per (image × dimension slice) instead. Plots over 5,000 points show a SQL-aggregate box summary instead of a full violin. |
-| `violin-quality` | Image Quality Metrics | Violin and box plots comparing image quality metrics (sharpness, spectral characteristics, and clipping fractions) across groups. Supports the same **Slice by** toggles and box-summary fallback as Pixel Value Statistics; each plot shows a short explanation and, where the reading is well-established, a directional badge (▲/▼) for which way is better. |
-| `stats-across-dims-basic` | Basic Statistics Across Dimensions | How pixel statistics (mean, std, min, max) change across Z, T, C, or S slices. Useful for detecting drift or unexpected variation within a dimension. A dashed line shows the percentage of images that still have a slice at each position, for spotting datasets where images don't all have the same number of slices. |
-| `stats-across-dims-quality` | Quality Metrics Across Dimensions | How image quality metrics change across dimension slices. Useful for detecting focus drift over time (T), channel-specific artifacts (C), or depth-dependent quality changes (Z). A dashed line shows the percentage of images that still have a slice at each position, for spotting datasets where images don't all have the same number of slices. |
-| `custom-plot` | Custom Plot | Build your own scatter, violin, bar, count, or heatmap plot from any columns in the table, with grouping, coloring, and palette controls. Each plot has its own **Slice by** toggles and per-image/per-slice badge. Add multiple plots, and export any of them as a standalone viewer plugin file. |
+| `summary` | File Data Summary | Dataset-wide counts, total size, extensions, and per-group breakdown. |
+| `image-table` | Image Table | Sortable, searchable per-image table (excludes binary/array columns). |
+| `file-stats` | File Statistics | File counts, sizes, extensions, and modification timeline. |
+| `sunburst` | File Structure Sunburst | Zoomable sunburst of the folder hierarchy by count or size. |
+| `metadata` | Metadata | `dtype`, `dim_order`, and shared image properties (needs loader). |
+| `dim-size` | Dimensionality | X/Y scatter and per-dimension size strip plots (needs loader). |
+| `histogram` | Pixel Value Histograms | Per-group mean intensity histograms (256 bins; optional dtype-normalized range). |
+| `mosaic` | Image Thumbnails | Thumbnail grid, sortable by any metric to inspect outliers visually. |
+| `violin-basic` | Pixel Value Statistics | Violin/box plots of mean, std, min, max intensity (supports **Slice by**). |
+| `violin-quality` | Image Quality Metrics | Violin/box plots of sharpness, spectral slope, and clipping (supports **Slice by**). |
+| `stats-across-dims-basic` | Basic Statistics Across Dimensions | Intensity stats across Z, T, C, or S slices. |
+| `stats-across-dims-quality` | Quality Metrics Across Dimensions | Quality metrics across Z, T, C, or S slices. |
+| `custom-plot` | Custom Plot | Build custom scatter, violin, bar, count, or heatmap plots and export as a plugin. |
 
 ---
 
 ## Widget data resolution
 
-Each widget card shows a small badge indicating what one datapoint in that widget represents:
+Each card shows a scope badge indicating what one datapoint represents:
 
-- 📄 **per file** - each datapoint is a file (e.g. File Structure Sunburst).
-- 🖼️ **per image** - each datapoint is an image. A file containing multiple images (a stack or container) contributes one datapoint per image (e.g. Image Table, Image Thumbnails, Pixel Value Statistics).
-- 🧩 **per slice** - each datapoint is a slice within an image, such as a channel, Z-plane, or timepoint (e.g. Statistics Across Dimensions).
+- 📄 **per file** — one file (e.g. File Structure Sunburst).
+- 🖼️ **per image** — one image, including each sub-image in a container (e.g. Image Table, Thumbnails).
+- 🧩 **per slice** — one Z-plane, channel, or timepoint slice (e.g. Statistics Across Dimensions).
 
-Pixel Value Statistics, Image Quality Metrics, and Custom Plot can switch between **per image** and **per slice** via their **Slice by** toggles - their badge updates accordingly. Pixel Value Statistics, Image Quality Metrics, and Pixel Value Histograms also switch to **per slice** whenever a dimension is pinned in the sidebar. File Data Summary spans multiple resolutions (files, images, slices) and shows no badge.
-
-This helps you reason about what's actually being aggregated or plotted, especially for multi-dimensional or multi-image files.
-
----
-
-## How it works
-
-In **static mode**, the viewer loads the parquet file into **DuckDB WASM** - a full SQL engine running in a browser Web Worker. All queries run directly against the parquet data in the browser; no data is sent to any server.
-
-In **Python-served mode** (`pixel-patrol view`), the viewer connects to a local Python HTTP server that runs **native DuckDB** server-side. This is significantly faster for large files since native DuckDB can handle queries that would exhaust browser memory.
-
-Widgets subscribe to the current filter, group, and dimension state and re-query DuckDB whenever any of those change. The DuckDB table is always named `pp_data`.
+Widgets with **Slice by** toggles (or a pinned sidebar dimension) switch between **per image** and **per slice** and update their badge automatically.
 
 ---
 
 ## Extensibility
 
-The viewer is designed to be extended. Widgets are JavaScript ES modules loaded from `extension.json` manifests at runtime - no viewer rebuild required to add a custom widget.
-
-See [Extensions](extensions.md) for how to write and load your own plugins.
+Widgets are JavaScript ES modules loaded at runtime from `extension.json` manifests, querying the DuckDB table `pp_data` — no viewer rebuild needed. See [Extensions](extensions.md).
