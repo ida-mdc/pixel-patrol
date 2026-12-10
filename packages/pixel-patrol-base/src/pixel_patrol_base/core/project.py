@@ -371,15 +371,18 @@ def _filter_processors(processors: list, config: "ProcessingConfig") -> list:
     else:
         processors = [p for p in processors if p.NAME not in config.processors_excluded]
     
+    # TODO: with record_kind=None the kind is unknown here, so incompatible
+    #  processors are skipped silently at runtime
     if config.record_kind is not None:
-        processors = [
+        compatible = [
             p for p in processors
-            if is_kind_match(
-                config.record_kind,
-                p.INPUT.kinds,
-                p.INPUT.kind_patterns,
-            )
+            if is_kind_match(config.record_kind, p.INPUT.kinds, p.INPUT.kind_patterns)
         ]
+        incompatible = config.processors_included - {p.NAME for p in compatible}
+        if incompatible:
+            raise ValueError(f"Processor(s) not compatible with record kind "
+                             f"'{config.record_kind}': {', '.join(sorted(incompatible))}.")
+        processors = compatible
     return processors
 
 
