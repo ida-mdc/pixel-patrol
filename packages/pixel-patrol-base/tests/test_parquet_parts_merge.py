@@ -92,3 +92,17 @@ def test_many_parts_with_staggered_columns_all_merge_without_error(tmp_path, met
     assert set(result.columns) >= {"file_path", "num_pixels", "mean_intensity", "histogram_min"}
     assert result["mean_intensity"].to_list() == [1.0, None, None]
     assert result["histogram_min"].to_list() == [None, None, 0.0]
+
+
+def test_a_list_column_of_only_nulls_is_dropped_however_many_rows(tmp_path, metadata):
+    """Loaders write e.g. emission_wavelengths = [None, None] when a file names none; Arrow cannot cast such a column
+    once it spans several chunks, and it holds nothing, so it is dropped like any all-null column."""
+    n = 130_000
+    part = tmp_path / "part_0000.parquet"
+    pl.DataFrame({"file_path": ["/a.tif"] * n,
+                  "wavelengths": pl.Series([[None, None]] * n, dtype=pl.List(pl.Null)),
+                  "channel_names": [["c0", "c1"]] * n}).write_parquet(part)
+
+    dest = tmp_path / "merged.parquet"
+    assert save_parquet_from_parts([part], dest, metadata) == n
+    assert pl.read_parquet(dest).columns.__contains__("wavelengths") is False
