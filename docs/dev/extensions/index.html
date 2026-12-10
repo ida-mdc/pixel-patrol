@@ -976,15 +976,14 @@
 
 
 <h1 id="extensions">Extensions</h1>
-<p>PixelPatrol is designed to be extended. You can add custom loaders, processors, and viewer widgets as standalone Python packages - no fork required.</p>
-<p><a href="https://github.com/ida-mdc/pixel-patrol-example-extension"><code>pixel-patrol-example-extension</code></a> is a complete, working template - "Pixel HAI Watch", which reads <code>.parquet</code> tables as if they were tiny snapshots from a deep-sea shark camera. It implements:</p>
+<p>PixelPatrol can be extended with custom loaders, processors, and viewer widgets as standalone Python packages — no fork required.</p>
+<p><a href="https://github.com/ida-mdc/pixel-patrol-example-extension"><code>pixel-patrol-example-extension</code></a> (<code>pixel-patrol-tomato</code>) is a working template using a synthetic <strong>Tomato Harvest</strong> dataset:</p>
 <ul>
-<li>A custom <strong>loader</strong> (reads <code>.parquet</code> tables as pixel grids, with fake image metadata - which ocean depth zone the snapshot was taken in)</li>
-<li>A custom <strong>processor</strong> (counts the bioluminescent "glows" in each patch)</li>
-<li>Two JavaScript <strong>viewer widgets</strong> (one for the loader's metadata, one for the processor's metric)</li>
+<li>A <strong>loader</strong> (reads RGB <code>.npz</code> images and <code>season</code> metadata)</li>
+<li>A <strong>processor</strong> (counts unripe, midripe, and ripe tomato pixels)</li>
+<li>Two <strong>viewer widgets</strong> (tomato coverage with a warning, and ripeness by season)</li>
 </ul>
-<p>A loader, a processor, and a viewer widget are independent pieces - ship just the one you need and skip the rest. Use the example as a starting point: copy it, update the <code>pyproject.toml</code> metadata, and replace the example identifiers with your own.</p>
-<p>Loader, processor, and viewer-widget contracts are defined as <a href="https://docs.python.org/3/library/typing.html#typing.Protocol"><code>typing.Protocol</code></a>s in <code>pixel_patrol_base.core.contracts</code>, not base classes - your classes just need to match the expected shape (the right <code>NAME</code>, methods, attributes, ...), with no import or inheritance from <code>pixel_patrol_base</code> required. That's what keeps extensions standalone, decoupled packages.</p>
+<p>Each piece is independent — ship only what you need. Contracts are <a href="https://docs.python.org/3/library/typing.html#typing.Protocol"><code>typing.Protocol</code></a>s in <code>pixel_patrol_base.core.contracts</code>, so your classes don't need to inherit from <code>pixel_patrol_base</code>.</p>
 <hr />
 <h2 id="how-extensions-are-discovered">How extensions are discovered</h2>
 <p>PixelPatrol uses Python entry points. When your package is installed in the same environment, its loaders, processors, and viewer plugins are discovered automatically at runtime.</p>
@@ -1015,61 +1014,60 @@
 </code></pre></div>
 <hr />
 <h2 id="loader">Loader</h2>
-<p>If PixelPatrol can't read your file format - or doesn't read it (and its metadata) the way you want - write a loader extension. A loader turns a file into a <code>Record</code> (pixel data plus metadata) by implementing the <code>PixelPatrolLoader</code> protocol: <code>NAME</code>, <code>SUPPORTED_EXTENSIONS</code>, <code>OUTPUT_SCHEMA</code>, <code>read_header</code>, <code>load</code>, and <code>load_range</code> are required; <code>FOLDER_EXTENSIONS</code>, <code>CONTAINER_EXTENSIONS</code>, <code>OUTPUT_SCHEMA_PATTERNS</code>, and <code>is_folder_supported</code> are optional and default to "none of that".</p>
-<p>If one dataset is a <em>directory</em> rather than a file, implement <code>is_folder_supported</code>. If those directories have no meaningful file extension, also set <code>FOLDER_FILE_EXTENSION</code> on the class to the extension that should appear in the <code>file_extension</code> column. - it is called for every directory found while scanning, so datasets recognised by their contents (rather than by a suffix like <code>.zarr</code>) work too. A directory it claims is passed to <code>read_header</code> / <code>load</code> as-is, and is not descended into, so the files inside it never appear as records of their own.</p>
-<p><code>dim_order</code> must be set independently in both <code>read_header</code> (via <code>FileInfo</code>) and in the metadata passed to <code>record_from()</code> inside <code>load</code> - the pipeline never carries one into the other. For spatial images, <code>dim_order</code> must include at least <code>X</code> or <code>Y</code> (usually both); omitting them causes the pipeline to fall back to generic dim names and process every pixel as a separate leaf block. If your format uses different axis names, map them to the canonical labels: <code>H</code> or <code>height</code> → <code>Y</code>, <code>W</code> or <code>width</code> → <code>X</code>, rows → <code>Y</code>, columns → <code>X</code>.</p>
-<p>To signal that a <code>C</code> dim holds RGB data, set <code>channel_names</code> in <code>meta</code> to names like <code>["Red", "Green", "Blue"]</code> - <code>record_from()</code> adds an <code>rgb:C</code> capability automatically, which processors (e.g. thumbnail) use to process the channels as RGB.</p>
-<p>If your format stores certain dims in a way that makes spatial splitting inefficient (e.g. packed colour channels that are always decoded together), set <code>deferred_dims</code> on the returned <code>FileInfo</code> to a string of those dim letters. The pipeline will then avoid splitting those dims in memory chunks until all other dims have been exhausted. This is optional - omit it when all dims can be split equally efficiently.</p>
-<p><code>dim_order</code> is the only metadata field that must be correct. <code>shape</code> and <code>dtype</code> are always derived from the pixel array, not from <code>meta</code>. If <code>dim_order</code>/<code>dim_names</code> doesn't match the array's <code>ndim</code>, it's silently dropped and replaced with generic <code>A</code>/<code>B</code>/<code>C</code>… labels - check the length matches.</p>
-<p>The pipeline overwrites these after loading, so don't bother setting them: <code>shape</code>, <code>ndim</code>, <code>num_pixels</code>, <code>size_&lt;axis&gt;</code>, <code>dim_&lt;axis&gt;</code>, <code>dtype</code>, and the filesystem columns (<code>path</code>, <code>name</code>, <code>type</code>, <code>parent&lt;N&gt;</code>, <code>depth</code>, <code>size_bytes</code>, <code>file_extension</code>, <code>modification_date</code>, <code>imported_path</code>, <code>common_base</code>, <code>child_id</code>).</p>
-<p>Any other field in <code>meta</code> is passed through to the table as-is, whether or not it's declared in <code>OUTPUT_SCHEMA</code> - a loader can dump every field it read from a file's metadata without knowing what each one means. <code>OUTPUT_SCHEMA</code> is only for the schema catalog/docs (see <a href="../schema/">schema doc</a>): undeclared columns still work, they just won't show up there. Exception: loaders using the shared <code>RASTER_IMAGE_LOADER_SCHEMA</code> (BioIO/tifffile/Zarr-style), where <code>dim_order</code> and <code>dtype</code> are marked required in that schema's "Required columns".</p>
-<p>See <a href="https://github.com/ida-mdc/pixel-patrol-example-extension"><code>pixel-patrol-example-extension</code></a> for a full working example, including the complete protocol table.</p>
+<p>Implement <code>PixelPatrolLoader</code> to support a new file format or custom metadata extraction:</p>
+<ul>
+<li><strong>Required:</strong> <code>NAME</code>, <code>DESCRIPTION</code>, <code>SUPPORTED_EXTENSIONS</code>, <code>OUTPUT_SCHEMA</code>, <code>OUTPUT_SCHEMA_DESCRIPTIONS</code>, <code>read_header</code>, <code>load</code>, <code>load_range</code>.</li>
+<li><strong>Optional:</strong> <code>FOLDER_EXTENSIONS</code>, <code>CONTAINER_EXTENSIONS</code>, <code>OUTPUT_SCHEMA_PATTERNS</code>, <code>is_folder_supported</code> (plus <code>FOLDER_FILE_EXTENSION</code> if folder datasets have no suffix).</li>
+</ul>
+<p>Key rules:</p>
+<ul>
+<li><strong>Set <code>dim_order</code> in both <code>read_header</code> (<code>FileInfo</code>) and <code>load</code> (<code>meta</code>)</strong> — the pipeline never carries one to the other. Length must match <code>array.ndim</code>, and spatial images need at least <code>X</code> or <code>Y</code> (map <code>H</code>/<code>W</code> → <code>Y</code>/<code>X</code>).</li>
+<li><strong>RGB channels:</strong> set <code>channel_names</code> to <code>["R", "G", "B"]</code> (or <code>"Red"</code>, <code>"Green"</code>, <code>"Blue"</code>) in <code>meta</code> so <code>record_from()</code> adds the <code>rgb:C</code> capability automatically.</li>
+<li><strong>Folder datasets:</strong> return <code>True</code> from <code>is_folder_supported(path)</code> to pass the directory as-is to <code>read_header</code>/<code>load</code> without descending into it.</li>
+<li><strong>Packed dims (optional):</strong> set <code>FileInfo.deferred_dims</code> (e.g. <code>"C"</code>) to avoid splitting packed channels during memory chunking until other dims are exhausted.</li>
+<li><strong>Metadata pass-through:</strong> <code>shape</code>, <code>dtype</code>, <code>ndim</code>, <code>num_pixels</code>, <code>size_&lt;axis&gt;</code>, <code>dim_&lt;axis&gt;</code>, and filesystem columns (<code>path</code>, <code>name</code>, <code>parent&lt;N&gt;</code>, <code>size_bytes</code>, ...) are overwritten by the pipeline. Everything else in <code>meta</code> reaches the table whether or not it's in <code>OUTPUT_SCHEMA</code> (which is for the <a href="../schema/">schema catalog</a>).</li>
+</ul>
 <hr />
 <h2 id="processor">Processor</h2>
-<p>If you want to compute a metric on images - any images, regardless of who loaded them - write a processor extension. A processor receives loaded records and returns derived values that get merged into the table as new columns, by implementing the <code>PixelPatrolProcessor</code> protocol: <code>NAME</code>, <code>CHUNK_KIND</code>, <code>INPUT</code>, <code>OUTPUT</code>, <code>OUTPUT_SCHEMA</code>, <code>run_chunk</code>, and <code>get_aggregation</code> - every member is required.</p>
-<p>See <a href="https://github.com/ida-mdc/pixel-patrol-example-extension"><code>pixel-patrol-example-extension</code></a> for a full working example, including the complete protocol table.</p>
+<p>Implement <code>PixelPatrolProcessor</code> to compute new metrics on loaded records — all members are required: <code>NAME</code>, <code>DESCRIPTION</code>, <code>CHUNK_KIND</code>, <code>INPUT</code>, <code>OUTPUT</code>, <code>OUTPUT_SCHEMA</code>, <code>OUTPUT_SCHEMA_DESCRIPTIONS</code>, <code>run_chunk</code>, <code>get_aggregation</code>.</p>
 <hr />
 <h2 id="viewer-plugin">Viewer plugin</h2>
-<p>If you want to visualize interactive report data in the browser - your own extension's columns or anyone else's - write a viewer widget. A viewer plugin is a small JavaScript module that renders a custom widget in the viewer's sidebar, with full access to the interactive report's data through an in-browser DuckDB instance (the table is always called <code>pp_data</code>). Plugins are declared in an <code>extension.json</code> manifest, and the <code>pixel_patrol.viewer_extensions</code> entry point in <code>pyproject.toml</code> points to the directory containing it.</p>
-<p><strong>Option A - explicit list</strong> (recommended for published extensions): list every plugin file by name. Clear and predictable.</p>
+<p>A viewer plugin is a JS ES module rendered in the viewer with SQL access to the <code>pp_data</code> DuckDB table. Register its folder via the <code>pixel_patrol.viewer_extensions</code> entry point and add an <code>extension.json</code> manifest:</p>
+<p><strong>Option A - explicit list</strong> (recommended; required for static hosting like GitHub Pages):</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="p">{</span>
 <a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="w">  </span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"My Extension"</span><span class="p">,</span>
 <a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="w">  </span><span class="nt">"plugins"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"./plugin_foo.js"</span><span class="p">,</span><span class="w"> </span><span class="s2">"./plugin_bar.js"</span><span class="p">]</span>
 <a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="p">}</span>
 </code></pre></div>
-<p><strong>Option B - auto-detect</strong> (convenient during development): set <code>"auto_detect": true</code> and every file matching <code>plugin_*.js</code> in the directory is loaded automatically, sorted alphabetically. No list to maintain.</p>
+<p><strong>Option B - auto-detect</strong> (local Python server only; loads every <code>plugin_*.js</code> in the directory):</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="p">{</span>
 <a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="w">  </span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"My Extension"</span><span class="p">,</span>
 <a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="w">  </span><span class="nt">"auto_detect"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span>
 <a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="p">}</span>
 </code></pre></div>
-<p>Each plugin's <code>render(container, ctx)</code> method receives a <code>ctx</code> object - the render context - which gives it everything it needs to query data and respond to the viewer's current state:</p>
+<p><code>render(container, ctx)</code> receives a <code>ctx</code> object:</p>
 <ul>
 <li><code>ctx.queryRows(sql)</code> - run a DuckDB query, returns plain JS objects</li>
-<li><code>ctx.where</code> - SQL WHERE clause for the active filter (or <code>''</code>) - append with <code>AND</code> if you have your own conditions</li>
-<li><code>ctx.schema</code> - available columns, grouped by type (<code>metricCols</code>, <code>groupCols</code>, <code>allCols</code>, ...)</li>
-<li><code>ctx.state</code> - current viewer state: active group column, filter, selected dimensions</li>
-<li><code>ctx.colorMap</code> - maps group values to hex colors from the active palette</li>
-<li><code>ctx.groups</code> - distinct values of the active group column</li>
+<li><code>ctx.where</code> / <code>ctx.sql</code> - active filter SQL clause and query helpers (<code>andWhere</code>, <code>groupExpr</code>, ...)</li>
+<li><code>ctx.schema</code> - available columns (<code>metricCols</code>, <code>groupCols</code>, <code>allCols</code>, ...)</li>
+<li><code>ctx.state</code> - current viewer state (active group, filter, palette, dimensions)</li>
+<li><code>ctx.colorMap</code> / <code>ctx.groups</code> - active group values and their palette colors</li>
 <li><code>ctx.totalRows</code> / <code>ctx.filteredCount</code> - row counts</li>
-<li><code>ctx.plot</code> - plotting/DOM helpers (<code>appendMini</code>, <code>setScopeBadge</code>, <code>niceName</code>, ...)</li>
+<li><code>ctx.plot</code> - plotting and DOM helpers (<code>append</code>, <code>appendMany</code>, <code>appendMini</code>, <code>prependWarning</code>, ...)</li>
 </ul>
-<p>To show your widget correctly in Overview mode (the default tile-gallery view), also define <code>overviewMessage(ctx)</code> and <code>overviewPlot(container, ctx)</code> - a short summary sentence and a small preview plot shown on the widget's tile. Both are optional.</p>
-<p>An optional <code>scope: 'file' | 'image' | 'slice'</code> field on the plugin declares what one datapoint represents, shown as a badge on the card. If a runtime control (e.g. a "Slice by" toggle, or a pinned dimension) changes that at render time, call <code>ctx.plot.setScopeBadge(el, scope)</code> to keep the badge honest - Card-local toggles do not reach the tile (collapsing it does not re-run <code>render()</code>), so <code>overviewPlot</code> should show the base scope. Dimensions pinned in the sidebar (<code>ctx.sql.pinnedDims()</code>) are different: they should move the tile and the card to the same slice.</p>
-<p>See the <a href="https://github.com/ida-mdc/pixel-patrol-example-extension/blob/main/README.md"><code>pixel-patrol-example-extension</code> README</a> for the full <code>ctx</code> reference and worked examples.</p>
+<p>Optional plugin fields: <code>info</code> (short card description), <code>scope</code> (<code>'file' | 'image' | 'slice'</code> badge; call <code>ctx.plot.setScopeBadge()</code> if a card control changes it at runtime), <code>overviewMessage(ctx)</code> (string or <code>{ text, warning: true }</code>), and <code>overviewPlot(container, ctx)</code> for Overview tiles.</p>
 <hr />
 <h2 id="licensing">Licensing</h2>
-<p>For easy redistribution, use a permissive open-source license for your extension - options like MIT, BSD-2-Clause, BSD-3-Clause, and Apache-2.0 all work well. Add a <code>LICENSE</code> file to your package and declare it in your <code>pyproject.toml</code>:</p>
+<p>Use a permissive license (MIT, BSD, Apache-2.0), add a <code>LICENSE</code> file, and declare it in <code>pyproject.toml</code>:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="k">[project]</span>
 <a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="n">license</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"MIT"</span>
 <a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="n">license-files</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"LICENSE"</span><span class="p">]</span>
 </code></pre></div>
-<p>Avoid copyleft licenses (GPL, AGPL): they would require anyone who combines your extension with pixel-patrol to release their own code under the same terms, which is usually not what extension authors or users want.</p>
-<p>The direct dependencies of <code>pixel-patrol-base</code> are all permissively licensed (MIT, BSD, Apache-2.0), so depending on it is safe. If your extension adds new dependencies of its own, check that their licenses are permissive too - <code>pip-licenses</code> (installable via pip) lists the licenses of everything in your environment.</p>
+<p>Avoid copyleft licenses (GPL, AGPL) and check your own dependencies' licenses (e.g. with <code>pip-licenses</code>).</p>
 <hr />
 <div class="admonition tip">
 <p class="admonition-title">Tip</p>
-<p>See the <a href="https://github.com/ida-mdc/pixel-patrol-example-extension/blob/main/README.md"><code>pixel-patrol-example-extension</code> README</a> for step-by-step instructions, the full protocol tables, and the complete viewer plugin / <code>ctx</code> API.</p>
+<p>See the <a href="https://github.com/ida-mdc/pixel-patrol-example-extension/blob/main/README.md"><code>pixel-patrol-example-extension</code> README</a> for the full protocol tables and <code>ctx</code> reference.</p>
 </div>
 
 

@@ -817,17 +817,6 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#how-it-works" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        How it works
-      
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
   <a href="#extensibility" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1015,43 +1004,25 @@
 
 
 <h1 id="viewer">Viewer</h1>
-<p>The PixelPatrol viewer is a browser-based interactive dashboard for exploring <code>.parquet</code> tables. It is built with <a href="https://duckdb.org/">DuckDB</a> and <a href="https://plotly.com/javascript/">Plotly</a> and runs in two modes:</p>
-<ul>
-<li><strong>Static</strong> - the viewer runs entirely using DuckDB WASM with no server. Used when opening the <a href="https://pixelpatrol.app/viewer/">hosted viewer</a> or a static HTML file built with <code>pixel-patrol build-viewer-html</code>.</li>
-<li><strong>Python-served</strong> - <code>pixel-patrol view</code> starts a local HTTP server backed by native DuckDB. SQL queries run server-side, making it significantly faster for large files.</li>
-</ul>
+<p>The PixelPatrol viewer is a browser dashboard for <code>.parquet</code> tables, powered by <a href="https://duckdb.org/">DuckDB</a> and <a href="https://plotly.com/javascript/">Plotly</a>.</p>
 <hr />
 <h2 id="opening-a-table">Opening a table</h2>
-<p><strong>From the command line:</strong></p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>pixel-patrol<span class="w"> </span>view<span class="w"> </span>results.parquet
-</code></pre></div>
-<p>Starts a local HTTP server backed by native DuckDB and opens the viewer in your browser. Recommended for large files - SQL queries run server-side rather than in the browser.</p>
-<p><strong>From the hosted viewer:</strong></p>
-<p>Open <a href="https://pixelpatrol.app/viewer/">pixelpatrol.app/viewer</a> and drag and drop your <code>.parquet</code> file, or use the file picker.</p>
-<p><strong>From a built static viewer:</strong></p>
-<p>Build a viewer file and open it alongside your parquet:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>pixel-patrol<span class="w"> </span>build-viewer-html<span class="w"> </span>-o<span class="w"> </span>viewer.html
-</code></pre></div>
-<p>By default this writes a <strong>light</strong> file (~7 MB): it inlines the viewer's own
-JS/CSS but loads the large DuckDB WASM engine from a CDN (jsdelivr), so it works
-for any installed version and needs an internet connection only for DuckDB.</p>
-<p>For a fully <strong>self-contained</strong> file that works with no network access, pass
-<code>--offline</code> (this inlines all JS/CSS/WASM too, producing a large ~50 MB+ file):</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>pixel-patrol<span class="w"> </span>build-viewer-html<span class="w"> </span>-o<span class="w"> </span>viewer.html<span class="w"> </span>--offline
-</code></pre></div>
-<p>Open <code>viewer.html</code> in any browser and load your parquet from there. To share with someone, send them both files. See the <a href="../privacy/">privacy policy</a> for what's included in the parquet file before sharing it.</p>
-<p><strong>Hosted on a static server:</strong></p>
-<p>Deploy a viewer site folder and load a remote parquet via URL parameter:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>pixel-patrol<span class="w"> </span>build-viewer-html<span class="w"> </span>-o<span class="w"> </span>site/
-<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="c1"># the viewer is in site/viewer/; deploy site/ to any static host, then open:</span>
-<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="c1"># https://your-host.com/site/viewer/?data=https://your-host.com/results.parquet</span>
-</code></pre></div>
-<p><strong>Via URL parameter (hosted viewer):</strong></p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>https://pixelpatrol.app/viewer/?data=https://your-server.com/results.parquet
-</code></pre></div>
+<p>The viewer runs in two modes:</p>
+<ul>
+<li><strong>Python-served (recommended for large files):</strong> <code>pixel-patrol view</code> starts a local Python HTTP server backed by native DuckDB (SQL runs server-side).
+  <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>pixel-patrol<span class="w"> </span>view<span class="w"> </span>results.parquet
+</code></pre></div></li>
+<li><strong>Static (browser-only, no server):</strong> runs locally in your browser using DuckDB WASM — no data is uploaded, but browser memory limits it to a few GB.</li>
+<li><strong>Hosted viewer:</strong> open <a href="https://pixelpatrol.app/viewer/">pixelpatrol.app/viewer</a> and drop in your <code>.parquet</code> file, or pass <code>?data=&lt;url&gt;</code>.</li>
+<li><strong>Built HTML / static site:</strong> package the viewer for sharing or hosting (see the <a href="../tutorials/sharing/">Sharing tutorial</a>):
+    <div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>pixel-patrol<span class="w"> </span>build-viewer-html<span class="w"> </span>-o<span class="w"> </span>viewer.html<span class="w">            </span><span class="c1"># light (~7 MB, DuckDB WASM via CDN)</span>
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>pixel-patrol<span class="w"> </span>build-viewer-html<span class="w"> </span>-o<span class="w"> </span>viewer.html<span class="w"> </span>--offline<span class="w">  </span><span class="c1"># fully offline (~50 MB+)</span>
+<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>pixel-patrol<span class="w"> </span>build-viewer-html<span class="w"> </span>-o<span class="w"> </span>site/<span class="w">                  </span><span class="c1"># static site folder (site/viewer/)</span>
+</code></pre></div></li>
+</ul>
 <div class="admonition warning">
 <p class="admonition-title">Warning</p>
-<p>The static viewer may not be able to load parquet files larger than a few GB. Use <code>pixel-patrol view</code> for large tables.</p>
+<p>Static mode may fail on <code>.parquet</code> files larger than a few GB — use <code>pixel-patrol view</code> for large tables. Check the <a href="../privacy/">privacy policy</a> before sharing a table.</p>
 </div>
 <hr />
 <h2 id="the-interface">The interface</h2>
@@ -1072,6 +1043,7 @@ for any installed version and needs an internet connection only for DuckDB.</p>
 </ul>
 <hr />
 <h2 id="available-widgets">Available widgets</h2>
+<p>See the <a href="../tutorials/interactive_report/">Interactive Report tutorial</a> for screenshots and what to look for in each widget.</p>
 <table>
 <thead>
 <tr>
@@ -1084,89 +1056,82 @@ for any installed version and needs an internet connection only for DuckDB.</p>
 <tr>
 <td><code>summary</code></td>
 <td>File Data Summary</td>
-<td>Dataset-wide KPIs (file/image counts, total size, file extensions, common base path) plus a per-group breakdown table when grouped. Quick overview of dataset composition.</td>
+<td>Dataset-wide counts, total size, extensions, and per-group breakdown.</td>
 </tr>
 <tr>
 <td><code>image-table</code></td>
 <td>Image Table</td>
-<td>Sortable, searchable table of full-image statistics - one row per image, no per-slice or per-channel rows.</td>
+<td>Sortable, searchable per-image table (excludes binary/array columns).</td>
 </tr>
 <tr>
 <td><code>file-stats</code></td>
 <td>File Statistics</td>
-<td>File count and total size by extension, file size distribution, and modification timeline. Properties with no variance across files are shown as a summary table instead of a chart.</td>
+<td>File counts, sizes, extensions, and modification timeline.</td>
 </tr>
 <tr>
 <td><code>sunburst</code></td>
 <td>File Structure Sunburst</td>
-<td>Interactive sunburst chart of the file and folder hierarchy, sized by file count or total file size. Click to zoom in; click the center to zoom out.</td>
+<td>Zoomable sunburst of the folder hierarchy by count or size.</td>
 </tr>
 <tr>
 <td><code>metadata</code></td>
 <td>Metadata</td>
-<td>Distribution of pixel data types (<code>dtype</code>) and dimension orderings (<code>dim_order</code>) per group. Also lists properties shared by all images and available dimension ranges. Requires loader metadata.</td>
+<td><code>dtype</code>, <code>dim_order</code>, and shared image properties (needs loader).</td>
 </tr>
 <tr>
 <td><code>dim-size</code></td>
 <td>Dimensionality</td>
-<td>Distributions of image dimension sizes (X, Y, Z, T, C, ...) across the dataset. X/Y scatter plot plus per-dimension strip plots. Useful for spotting size mismatches between groups.</td>
+<td>X/Y scatter and per-dimension size strip plots (needs loader).</td>
 </tr>
 <tr>
 <td><code>histogram</code></td>
 <td>Pixel Value Histograms</td>
-<td>Per-group mean pixel intensity histogram (256 bins per image, area-normalized). Integer and float images are shown in separate plots if the dataset contains both. Integer plots can be toggled between actual pixel values and a dtype-normalized range (0 to 1 for uint, -1 to 1 for int) for comparison across bit depths. Reveals clipping, exposure differences, and bit-depth artifacts.</td>
+<td>Per-group mean intensity histograms (256 bins; optional dtype-normalized range).</td>
 </tr>
 <tr>
 <td><code>mosaic</code></td>
 <td>Image Thumbnails</td>
-<td>Thumbnail grid, one thumbnail per image. Sortable by any metric (e.g. <code>mean_intensity</code>, <code>laplacian_variance</code>) to surface visual outliers. Border colors indicate group membership.</td>
+<td>Thumbnail grid, sortable by any metric to inspect outliers visually.</td>
 </tr>
 <tr>
 <td><code>violin-basic</code></td>
 <td>Pixel Value Statistics</td>
-<td>Violin and box plots comparing pixel statistics (<code>mean_intensity</code>, <code>std_intensity</code>, <code>min_intensity</code>, <code>max_intensity</code>) across groups. By default each point is one image; use the <strong>Slice by</strong> toggles to switch to one point per (image × dimension slice) instead. Plots over 5,000 points show a SQL-aggregate box summary instead of a full violin.</td>
+<td>Violin/box plots of mean, std, min, max intensity (supports <strong>Slice by</strong>).</td>
 </tr>
 <tr>
 <td><code>violin-quality</code></td>
 <td>Image Quality Metrics</td>
-<td>Violin and box plots comparing image quality metrics (sharpness, spectral characteristics, and clipping fractions) across groups. Supports the same <strong>Slice by</strong> toggles and box-summary fallback as Pixel Value Statistics; each plot shows a short explanation and, where the reading is well-established, a directional badge (▲/▼) for which way is better.</td>
+<td>Violin/box plots of sharpness, spectral slope, and clipping (supports <strong>Slice by</strong>).</td>
 </tr>
 <tr>
 <td><code>stats-across-dims-basic</code></td>
 <td>Basic Statistics Across Dimensions</td>
-<td>How pixel statistics (mean, std, min, max) change across Z, T, C, or S slices. Useful for detecting drift or unexpected variation within a dimension. A dashed line shows the percentage of images that still have a slice at each position, for spotting datasets where images don't all have the same number of slices.</td>
+<td>Intensity stats across Z, T, C, or S slices.</td>
 </tr>
 <tr>
 <td><code>stats-across-dims-quality</code></td>
 <td>Quality Metrics Across Dimensions</td>
-<td>How image quality metrics change across dimension slices. Useful for detecting focus drift over time (T), channel-specific artifacts (C), or depth-dependent quality changes (Z). A dashed line shows the percentage of images that still have a slice at each position, for spotting datasets where images don't all have the same number of slices.</td>
+<td>Quality metrics across Z, T, C, or S slices.</td>
 </tr>
 <tr>
 <td><code>custom-plot</code></td>
 <td>Custom Plot</td>
-<td>Build your own scatter, violin, bar, count, or heatmap plot from any columns in the table, with grouping, coloring, and palette controls. Each plot has its own <strong>Slice by</strong> toggles and per-image/per-slice badge. Add multiple plots, and export any of them as a standalone viewer plugin file.</td>
+<td>Build custom scatter, violin, bar, count, or heatmap plots and export as a plugin.</td>
 </tr>
 </tbody>
 </table>
 <hr />
 <h2 id="widget-data-resolution">Widget data resolution</h2>
-<p>Each widget card shows a small badge indicating what one datapoint in that widget represents:</p>
+<p>Each card shows a scope badge indicating what one datapoint represents:</p>
 <ul>
-<li>📄 <strong>per file</strong> - each datapoint is a file (e.g. File Structure Sunburst).</li>
-<li>🖼️ <strong>per image</strong> - each datapoint is an image. A file containing multiple images (a stack or container) contributes one datapoint per image (e.g. Image Table, Image Thumbnails, Pixel Value Statistics).</li>
-<li>🧩 <strong>per slice</strong> - each datapoint is a slice within an image, such as a channel, Z-plane, or timepoint (e.g. Statistics Across Dimensions).</li>
+<li>📄 <strong>per file</strong> — one file (e.g. File Structure Sunburst).</li>
+<li>🖼️ <strong>per image</strong> — one image, including each sub-image in a container (e.g. Image Table, Thumbnails).</li>
+<li>🧩 <strong>per slice</strong> — one Z-plane, channel, or timepoint slice (e.g. Statistics Across Dimensions).</li>
 </ul>
-<p>Pixel Value Statistics, Image Quality Metrics, and Custom Plot can switch between <strong>per image</strong> and <strong>per slice</strong> via their <strong>Slice by</strong> toggles - their badge updates accordingly. Pixel Value Statistics, Image Quality Metrics, and Pixel Value Histograms also switch to <strong>per slice</strong> whenever a dimension is pinned in the sidebar. File Data Summary spans multiple resolutions (files, images, slices) and shows no badge.</p>
-<p>This helps you reason about what's actually being aggregated or plotted, especially for multi-dimensional or multi-image files.</p>
-<hr />
-<h2 id="how-it-works">How it works</h2>
-<p>In <strong>static mode</strong>, the viewer loads the parquet file into <strong>DuckDB WASM</strong> - a full SQL engine running in a browser Web Worker. All queries run directly against the parquet data in the browser; no data is sent to any server.</p>
-<p>In <strong>Python-served mode</strong> (<code>pixel-patrol view</code>), the viewer connects to a local Python HTTP server that runs <strong>native DuckDB</strong> server-side. This is significantly faster for large files since native DuckDB can handle queries that would exhaust browser memory.</p>
-<p>Widgets subscribe to the current filter, group, and dimension state and re-query DuckDB whenever any of those change. The DuckDB table is always named <code>pp_data</code>.</p>
+<p>Widgets with <strong>Slice by</strong> toggles (or a pinned sidebar dimension) switch between <strong>per image</strong> and <strong>per slice</strong> and update their badge automatically.</p>
 <hr />
 <h2 id="extensibility">Extensibility</h2>
-<p>The viewer is designed to be extended. Widgets are JavaScript ES modules loaded from <code>extension.json</code> manifests at runtime - no viewer rebuild required to add a custom widget.</p>
-<p>See <a href="../extensions/">Extensions</a> for how to write and load your own plugins.</p>
+<p>Widgets are JavaScript ES modules loaded at runtime from <code>extension.json</code> manifests, querying the DuckDB table <code>pp_data</code> — no viewer rebuild needed. See <a href="../extensions/">Extensions</a>.</p>
 
 
 

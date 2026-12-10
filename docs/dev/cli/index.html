@@ -1153,8 +1153,8 @@
 </tr>
 <tr>
 <td><code>--group-by COL</code></td>
-<td><code>path</code></td>
-<td>Column to group by on first load. Each distinct value becomes a group with its own color.</td>
+<td>auto</td>
+<td>Column to group by on first load (<code>imported_path_short</code> when <code>-p</code> paths were used, else <code>name</code> for ≤4 files).</td>
 </tr>
 <tr>
 <td><code>--filter-col COL</code></td>
@@ -1217,7 +1217,7 @@
 </code></pre></div>
 <div class="admonition warning">
 <p class="admonition-title">Warning</p>
-<p>The static viewer runs entirely in the browser and may not be able to load parquet files larger than a few GB. For large tables use <code>pixel-patrol view</code> instead, which is backed by a local Python server with native DuckDB.</p>
+<p>Static viewers run in browser memory (DuckDB WASM) and may fail on <code>.parquet</code> files larger than a few GB. Use <code>pixel-patrol view</code> for large tables.</p>
 </div>
 <hr />
 <h2 id="pixel-patrol-schema"><code>pixel-patrol schema</code></h2>
