@@ -44,6 +44,36 @@ def test_process_accepts_a_single_image(image, tmp_path):
     assert df.filter(pl.col("slice_views").is_not_null()).height == 1                 # the opt-in processor ran
     assert df.filter((pl.col("type") == "file") & pl.col("dim_x").is_not_null() & pl.col("dim_y").is_not_null() & pl.col("dim_z").is_not_null()
                      & pl.col("dim_c").is_not_null()).height == 4 * 4 * 3 * 2          # tiles x Z x C
+    assert df.filter(pl.col("type") == "window").height > 0
+
+
+def test_windows_are_rows_of_their_own_with_the_pixels_of_the_image(tmp_path):
+    data = np.random.default_rng(2).integers(0, 255, (3, 2, 200, 300), dtype=np.uint8)
+    path = tmp_path / "w.tif"
+    tifffile.imwrite(path, data, metadata={"axes": "ZCYX"})
+    out = tmp_path / "out.parquet"
+    assert CliRunner().invoke(cli, ["process", str(path), "-o", str(out)]).exit_code == 0
+    df = pl.read_parquet(out)
+    windows = df.filter(pl.col("type") == "window")
+    assert windows.height > 0 and df.filter(pl.col("type") == "file").height > windows.height
+    assert windows["obs_level"].n_unique() == 1 and windows["obs_level"][0] not in df.filter(pl.col("type") == "file")["obs_level"].unique()
+    row = windows.row(0, named=True)
+    y, x, z, c = row["dim_y"], row["dim_x"], row["dim_z"], row["dim_c"]
+    assert row["size_X"] == row["size_Y"] and row["mean_intensity"] is not None                  # the tile's own row
+    want = data[z, c, y:y + row["size_Y"], x:x + row["size_X"]]
+    assert row["window_dtype"] == "uint8" and row["window_tile"] == want.tobytes()                # a small tile is kept as it is
+    assert row.get("window_pixels") is None and row.get("window_crop_x") is None
+
+
+def test_an_image_too_small_to_tile_has_no_tiles_and_no_windows(tmp_path):
+    path = tmp_path / "small.tif"
+    tifffile.imwrite(path, np.random.default_rng(3).integers(0, 255, (3, 80, 80), dtype=np.uint8), photometric="minisblack", metadata={"axes": "ZYX"})
+    out = tmp_path / "out.parquet"
+    assert CliRunner().invoke(cli, ["process", str(path), "-o", str(out)]).exit_code == 0
+    df = pl.read_parquet(out)
+    assert df.filter(pl.col("type") == "window").height == 0
+    assert df.filter(pl.col("slice_views").is_not_null()).height == 1
+    assert "dim_x" not in df.columns and "dim_y" not in df.columns                              # not cut along X or Y
 
 
 def test_output_is_optional_and_opens_the_report(image, monkeypatch):

@@ -42,15 +42,20 @@ def test_an_image_with_fewer_than_three_tiles_on_a_side_is_not_tiled(monkeypatch
 
 def test_a_single_image_adds_slice_views_to_what_would_run_anyway():
     from pixel_patrol_base.api import _single_image_processors
-    assert _single_image_processors({"raster-basic"}, None) == {"raster-basic", "slice-views"}
+    assert _single_image_processors({"raster-basic"}, None) == {"raster-basic", "slice-views", "windows"}
     default = _single_image_processors(None, {"raster-histogram"})
-    assert {"slice-views", "raster-basic"} <= default and "raster-histogram" not in default
+    assert _single_image_processors({"raster-basic"}, None, tiled=False) == {"raster-basic", "slice-views"}     # no tiles, no windows
+    assert {"slice-views", "windows", "raster-basic"} <= default and "raster-histogram" not in default
 
 
 def test_excluding_a_preview_processor_switches_it_off():
+    import pytest
     from pixel_patrol_base.api import _single_image_processors
     from pixel_patrol_base.exceptions import UserValueError
-    assert "slice-views" not in _single_image_processors({"raster-basic"}, {"slice-views"})
+    assert "windows" not in _single_image_processors(None, {"windows"}) and "slice-views" in _single_image_processors(None, {"windows"})
+    assert "slice-views" not in _single_image_processors(None, {"slice-views"})
+    with pytest.raises(UserValueError):                                  # as for any other run: one list or the other
+        _single_image_processors({"raster-basic"}, {"slice-views"})
     with pytest.raises(UserValueError):
         _single_image_processors(None, {"no-such-processor"})
 def test_many_tiles_and_channels_mean_fewer_blocks(monkeypatch):

@@ -3,6 +3,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Union, Iterable, List, Optional, Callable, Set, Dict
 from pixel_patrol_base.config import SPRITE_SIZE
+from pixel_patrol_base.core.processing import check_processor_selection, processors_running_by_default, without_excluded
 from pixel_patrol_base.core.project import Project
 from pixel_patrol_base.core.processing_config import ProcessingConfig
 from pixel_patrol_base.core.project_metadata import ProjectMetadata
@@ -10,6 +11,7 @@ from pixel_patrol_base.exceptions import UserFileNotFoundError, UserValueError
 from pixel_patrol_base.io.parquet_io import load_parquet
 from pixel_patrol_base.plugin_registry import discover_loader, discover_processor_plugins
 from pixel_patrol_base.plugins.processors.slice_views_processor import SliceViewsProcessor
+from pixel_patrol_base.plugins.processors.window_processor import WindowProcessor
 from pixel_patrol_base.viewer_pages import build_single_file_viewer_html, build_github_pages_site
 from pixel_patrol_base.viewer_server import serve_viewer
 
@@ -197,15 +199,15 @@ def single_image_slicing(image: Union[str, Path], loader: str, grid: int = 32) -
     return slicing
 
 
-def _single_image_processors(included: Optional[Set[str]], excluded: Optional[Set[str]]) -> Set[str]:
-    """What a single image runs: what would run anyway, plus the opt-in processor that keeps its previews, less what is excluded."""
-    known = {p.NAME: p for p in discover_processor_plugins()}
-    unknown = set(excluded or ()) - set(known)
-    if unknown:
-        raise UserValueError(f"Unknown processor(s): {', '.join(sorted(unknown))}. Available: {', '.join(sorted(known))}")
-    previews = {SliceViewsProcessor.NAME}
-    chosen = set(included) if included else {n for n, p in known.items() if not getattr(p, "OPT_IN", False)}
-    return (chosen | previews) - set(excluded or ())
+def _single_image_processors(included: Optional[Set[str]], excluded: Optional[Set[str]], tiled: bool = True) -> Set[str]:
+    """What a single image runs: what would run anyway, plus the opt-in processors that keep its previews, less what is excluded
+    and what needs an excluded processor. Windows are tiles worth a closer look, so an image that is not cut into tiles has none."""
+    known = discover_processor_plugins()
+    check_processor_selection(known, set(included or ()), set(excluded or ()))
+    previews = {SliceViewsProcessor.NAME, *({WindowProcessor.NAME} if tiled else set())}
+    chosen = [p for p in known if p.NAME in included] if included else processors_running_by_default(known)
+    wanted = chosen + [p for p in known if p.NAME in previews and p not in chosen]
+    return {p.NAME for p in without_excluded(wanted, set(excluded or ()))}
 
 
 def process_image(project: Project, image: Union[str, Path], slice_size: Optional[Dict[str, int]] = None,
@@ -215,14 +217,15 @@ def process_image(project: Project, image: Union[str, Path], slice_size: Optiona
     Process ONE image in detail and write the .parquet table, so the report can show that image on its own.
 
     The image is cut into tiles (and long stack axes into blocks) with `single_image_slicing`, unless `slice_size` says otherwise, and keeps
-    the previews the one-image report shows (slice views) next to the processors that would run anyway.
+    the previews the one-image report shows (slice views and, for a tiled image, windows) next to the processors that would run anyway.
     Every other argument is the one of `process_files`. The project needs a loader.
     """
     if project.loader is None:
         raise UserValueError("Processing a single image needs a loader.")
     project.paths = [Path(image)]                      # the image itself, not the folder around it
     slice_size = slice_size or single_image_slicing(image, project.loader.NAME)
-    return process_files(project, slice_size=slice_size, processors_included=_single_image_processors(processors_included, processors_excluded),
+    tiled = bool({"X", "Y"} & set(slice_size))
+    return process_files(project, slice_size=slice_size, processors_included=_single_image_processors(processors_included, processors_excluded, tiled),
                          processors_excluded=None, **process_kwargs)
 
 
