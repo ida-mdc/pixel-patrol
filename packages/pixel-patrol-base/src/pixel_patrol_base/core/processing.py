@@ -327,24 +327,28 @@ Task = Union[BatchTask, MemoryChunkTask, ContainerTask]
 
 @dataclass
 class _WarningSummary:
-    """Aggregated warning counts across chunks and files for one warning message."""
+    """Aggregated warning counts across chunks and files for one warning key."""
     chunks: int = 0
     files: Set[int] = field(default_factory=set)
     sample_path: str = ""
+    sample_detail: str = ""
 
-    def add(self, count: int, file_index: int, file_path: str) -> None:
+    def add(self, count: int, file_index: int, file_path: str, detail: str = "") -> None:
         self.chunks += count
         self.files.add(file_index)
         if not self.sample_path and file_path:
             self.sample_path = file_path
+        if not self.sample_detail and detail:
+            self.sample_detail = detail
 
     def format(self, msg: str) -> str:
+        detail = f": {self.sample_detail}" if self.sample_detail else ""
         if not self.sample_path:
-            return f"{msg} ({self.chunks} chunk(s))."
+            return f"{msg}{detail} ({self.chunks} chunk(s))."
         n_files = len(self.files)
         if n_files == 1:
-            return f"{msg} ({self.chunks} chunk(s) in {self.sample_path})."
-        return f"{msg} ({self.chunks} chunk(s) across {n_files} file(s), e.g. {self.sample_path})."
+            return f"{msg}{detail} ({self.chunks} chunk(s) in {self.sample_path})."
+        return f"{msg}{detail} ({self.chunks} chunk(s) across {n_files} file(s), e.g. {self.sample_path})."
 
 
 @dataclass
@@ -356,7 +360,7 @@ class MemoryChunkResult:
     leaf_rows:   List[dict]        # one merged dict per leaf block (LEAF procs)
     image_meta:  Dict[str, Any]    # loader-provided image metadata, merged into all obs rows
     timing:      Dict[str, float]  = field(default_factory=dict)  # "load", "proc_<NAME>" → CPU-seconds
-    warnings:    Dict[str, int]    = field(default_factory=dict)  # warning message → chunk count
+    warnings:    Dict[str, Tuple[int, str]] = field(default_factory=dict)  # warning key → (chunk count, sample detail)
 
 
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -744,7 +748,12 @@ def _process_memory_chunk(
     # MEMORY pass
     chunk_rows: Dict[str, dict] = {}
     timing: Dict[str, float] = {}
-    chunk_warnings: Dict[str, int] = {}
+    chunk_warnings: Dict[str, Tuple[int, str]] = {}
+
+    def _record_warning(key: str, detail: str = "") -> None:
+        count, sample = chunk_warnings.get(key, (0, detail))
+        chunk_warnings[key] = (count + 1, sample or detail)
+
     for proc in processors:
         if getattr(proc, "CHUNK_KIND", None) != ChunkKind.MEMORY:
             continue
@@ -755,9 +764,8 @@ def _process_memory_chunk(
             row = proc.run_chunk(mem_record)
             timing[f"proc_{proc.NAME}"] = timing.get(f"proc_{proc.NAME}", 0.0) + (time.perf_counter() - _t)
         except Exception as exc:
-            logger.debug("worker: %s raised on memory chunk of %s: %s", proc.NAME, file_path, exc)
-            msg = f"Processor '{proc.NAME}' failed on memory chunk ({type(exc).__name__}: {exc})"
-            chunk_warnings[msg] = chunk_warnings.get(msg, 0) + 1
+            logger.debug("worker: %s raised on memory chunk of %s", proc.NAME, file_path, exc_info=True)
+            _record_warning(f"Processor '{proc.NAME}' failed on memory chunk ({type(exc).__name__})", str(exc))
             continue
         if row:
             _stamp_coordinates_to_row(row, dim_order, mem_origin, arr.shape)
@@ -786,8 +794,7 @@ def _process_memory_chunk(
             if deps:
                 missing_dep = next((d for d in deps if d not in proc_outputs), None)
                 if missing_dep is not None:
-                    msg = f"Processor '{proc.NAME}' skipped: dependency '{missing_dep}' produced no output"
-                    chunk_warnings[msg] = chunk_warnings.get(msg, 0) + 1
+                    _record_warning(f"Processor '{proc.NAME}' skipped: dependency '{missing_dep}' produced no output")
                     continue
                 if len(deps) == 1:
                     proc_features = dict(proc_outputs[deps[0]])
@@ -803,9 +810,8 @@ def _process_memory_chunk(
                 row = proc.run_chunk(proc_record)
                 timing[f"proc_{proc.NAME}"] = timing.get(f"proc_{proc.NAME}", 0.0) + (time.perf_counter() - _t)
             except Exception as exc:
-                logger.debug("worker: %s raised on leaf of %s: %s", proc.NAME, file_path, exc)
-                msg = f"Processor '{proc.NAME}' failed on leaf chunk ({type(exc).__name__}: {exc})"
-                chunk_warnings[msg] = chunk_warnings.get(msg, 0) + 1
+                logger.debug("worker: %s raised on leaf of %s", proc.NAME, file_path, exc_info=True)
+                _record_warning(f"Processor '{proc.NAME}' failed on leaf chunk ({type(exc).__name__})", str(exc))
                 continue
             if row:
                 leaf_row.update(row)
@@ -1347,8 +1353,13 @@ def _coordinate_pipeline(
         for cr in chunk_results:
             for k, v in cr.timing.items():
                 all_timing[k] = all_timing.get(k, 0.0) + v
-            for msg, n in cr.warnings.items():
-                all_warnings.setdefault(msg, _WarningSummary()).add(n, file_index, file_path)
+            for msg, (n, detail) in cr.warnings.items():
+                is_new = msg not in all_warnings
+                all_warnings.setdefault(msg, _WarningSummary()).add(n, file_index, file_path, detail)
+                if is_new:
+                    detail_str = f": {detail}" if detail else ""
+                    loc = f" in {file_path}" if file_path else ""
+                    logger.warning("%s%s%s (further occurrences will be summarized at end of run).", msg, detail_str, loc)
         obs_rows = _rollup(chunk_results, processors, config.slice_size)
         if obs_rows:
             writer.add(_join_file_metadata(obs_rows, files_meta[file_index], child_id))
