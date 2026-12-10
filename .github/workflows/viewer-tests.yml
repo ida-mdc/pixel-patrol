@@ -9,7 +9,7 @@ name: JS Tests
 on:
   push:
     branches:
-      - '**'
+      - main
     paths:
       - 'viewer/**'
       - 'packages/*/tests/viewer/**'
