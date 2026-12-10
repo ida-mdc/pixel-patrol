@@ -52,9 +52,8 @@ class ProcessingConfig:
 
     def __post_init__(self) -> None:
         if self.processors_included and self.processors_excluded:
-            logger.warning(
-                "ProcessingConfig: both processors_included and processors_excluded are set; "
-                "processors_excluded will be ignored."
+            raise UserValueError(
+                "Cannot set both processors_included and processors_excluded."
             )
         if self.max_workers is not None and self.max_workers < 1:
             raise UserValueError("max_workers must be a positive integer or None.")

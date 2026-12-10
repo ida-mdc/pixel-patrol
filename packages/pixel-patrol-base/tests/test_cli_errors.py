@@ -56,6 +56,10 @@ def test_cli_group_preserves_traceback_for_unexpected_bugs(exc):
         (["--loader", "not-a-loader"], "Unknown loader 'not-a-loader'"),
         (["--processors-include", "bogus"], "Unknown processor(s): bogus"),
         (["--processors-exclude", "bogus"], "Unknown processor(s): bogus"),
+        (
+            ["--processors-include", "raster-quality", "--processors-exclude", "raster-basic"],
+            "Cannot set both processors_included and processors_excluded",
+        ),
         (["-p", "does-not-exist"], "Invalid path(s)"),
         (["--name", "   "], "Project name cannot be empty"),
         (["--scheduler", "not-a-url"], "Could not connect to Dask scheduler"),

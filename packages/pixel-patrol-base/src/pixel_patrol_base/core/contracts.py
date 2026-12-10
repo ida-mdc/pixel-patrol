@@ -85,6 +85,13 @@ class PixelPatrolLoader(Protocol):
 
 
 class PixelPatrolProcessor(Protocol):
+    """Protocol for processor plugins.
+
+    Optional class attributes (not required by the protocol):
+      - DESCRIPTION: str
+      - OUTPUT_SCHEMA_DESCRIPTIONS: Dict[str, str]
+      - REQUIRED_PROCESSORS: Tuple[str, ...]  (LEAF only; upstream processor NAMEs)
+    """
     NAME: str
     CHUNK_KIND: ChunkKind
     INPUT: RecordSpec

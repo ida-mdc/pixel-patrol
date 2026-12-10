@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 import numpy as np
 
@@ -20,12 +20,42 @@ from pixel_patrol_base.core.specs import RecordSpec
 @dataclass
 class MetricContext:
     """Per-chunk compute context shared across all metrics for one run_chunk call."""
-    s_min: float = 0.0
-    s_max: float = 0.0
+    s_min: Optional[float] = None
+    s_max: Optional[float] = None
     cache: Dict = field(default_factory=dict)
     all_nan: bool = False
     nan_count: int = 0
     finite: Optional[np.ndarray] = None   # finite pixel values, set only for chunks containing Inf
+
+    @classmethod
+    def from_chunk(cls, chunk: np.ndarray, features: Optional[Mapping[str, Any]] = None) -> Optional[MetricContext]:
+        """Build context for ``chunk``, reusing exact stats from ``features`` when available."""
+        if features and chunk.size > 0:
+            if features.get(MetricNames.NAN_FRACTION) == 1.0:
+                return cls(s_min=float("nan"), s_max=float("nan"), all_nan=True, nan_count=chunk.size)
+            s_min = features.get(MetricNames.MIN_INTENSITY)
+            s_max = features.get(MetricNames.MAX_INTENSITY)
+            finite_count = features.get(MetricNames.FINITE_PIXEL_COUNT)
+            if s_min is not None and s_max is not None and finite_count is not None:
+                if np.isfinite(s_min) and np.isfinite(s_max):
+                    return cls(s_min=float(s_min), s_max=float(s_max), nan_count=chunk.size - int(finite_count))
+
+        nan_count = int(np.count_nonzero(np.isnan(chunk))) if np.issubdtype(chunk.dtype, np.floating) else 0
+        if chunk.size > 0 and nan_count == chunk.size:
+            return cls(s_min=float("nan"), s_max=float("nan"), all_nan=True, nan_count=nan_count)
+        try:
+            if nan_count == 0:
+                s_min, s_max = float(chunk.min()), float(chunk.max())
+            else:
+                s_min, s_max = float(np.nanmin(chunk)), float(np.nanmax(chunk))
+        except (TypeError, ValueError):
+            return None
+        finite = None
+        if not (np.isfinite(s_min) and np.isfinite(s_max)):
+            # Inf pixels: mean, std and histogram range cover finite pixels only.
+            finite = chunk[np.isfinite(chunk)]
+            s_min, s_max = (float(finite.min()), float(finite.max())) if finite.size else (float("nan"), float("nan"))
+        return cls(s_min=s_min, s_max=s_max, nan_count=nan_count, finite=finite)
 
 
 def _is_all_nan(arr: np.ndarray) -> bool:
@@ -64,7 +94,7 @@ def _scalar_rows_agg(fn):
         if not vals:
             return None
         arr = np.asarray(vals, dtype=float)
-        return fn(arr) if np.any(np.isfinite(arr)) else None
+        return float(fn(arr)) if np.any(np.isfinite(arr)) else None
     return agg
 
 
@@ -206,11 +236,19 @@ def _hist_bounds(arr: np.ndarray, s_min: float, s_max: float) -> Tuple[float, fl
     return lo, lo + HISTOGRAM_BINS
 
 
-def _histogram_counts(arr: np.ndarray, s_min: float, s_max: float) -> np.ndarray:
+def _histogram_counts(arr: np.ndarray, s_min: float, s_max: float, ctx: Optional[MetricContext] = None) -> np.ndarray:
     B = HISTOGRAM_BINS
-    flat = arr.ravel().astype(np.float32, copy=False)
-    finite = flat[np.isfinite(flat)] if np.issubdtype(arr.dtype, np.floating) else flat
+    if arr.dtype == np.uint8 and B == 256 and s_min == 0.0 and s_max == 256.0:
+        return np.bincount(arr.ravel(), minlength=B).astype(np.int64, copy=False)
     h = np.zeros(B, dtype=np.int64)
+    if ctx is not None and ctx.all_nan:
+        return h
+    if ctx is not None and ctx.finite is not None:
+        finite = ctx.finite.astype(np.float32, copy=False)
+    else:
+        flat = arr.ravel().astype(np.float32, copy=False)
+        skip_filter = ctx is not None and ctx.nan_count == 0 and arr.dtype.itemsize <= 4
+        finite = flat if (not np.issubdtype(arr.dtype, np.floating) or skip_filter) else flat[np.isfinite(flat)]
     if s_min < s_max:
         bins = np.clip(np.floor((finite - s_min) / ((s_max - s_min) / B)).astype(np.int32), 0, B - 1)
         np.add.at(h, bins, 1)
@@ -228,11 +266,16 @@ def numpy_compute(spec: RasterMetricSpec, arr: np.ndarray, ctx: MetricContext):
     """
     with np.errstate(invalid='ignore'):
         match spec.name:
-            case MetricNames.MIN_INTENSITY:      return float("nan") if ctx.all_nan else float(np.nanmin(arr))
-            case MetricNames.MAX_INTENSITY:      return float("nan") if ctx.all_nan else float(np.nanmax(arr))
+            case MetricNames.MIN_INTENSITY:
+                return float("nan") if ctx.all_nan else (ctx.s_min if ctx.finite is None else float(np.nanmin(arr)))
+            case MetricNames.MAX_INTENSITY:
+                return float("nan") if ctx.all_nan else (ctx.s_max if ctx.finite is None else float(np.nanmax(arr)))
             case MetricNames.MEAN_INTENSITY:
                 vals = arr if ctx.finite is None else ctx.finite
-                return float("nan") if ctx.all_nan or vals.size == 0 else float(np.nanmean(vals, dtype=np.float64))
+                if ctx.all_nan or vals.size == 0:
+                    return float("nan")
+                mean_fn = np.nanmean if (ctx.finite is None and ctx.nan_count > 0) else np.mean
+                return float(mean_fn(vals, dtype=np.float64))
             case MetricNames.STD_INTENSITY:
                 vals = arr if ctx.finite is None else ctx.finite
                 if ctx.all_nan or vals.size == 0:
@@ -244,12 +287,14 @@ def numpy_compute(spec: RasterMetricSpec, arr: np.ndarray, ctx: MetricContext):
                 # keep is_float first: np.finfo() can only be run on inexact dtypes like float
                 if is_float and is_narrow_float and max_absolute_value > np.sqrt(np.finfo(vals.dtype).max) / 2:
                     vals = vals.astype(np.float64)
-                return float(np.nanstd(vals, dtype=np.float64))
-            case MetricNames.FINITE_PIXEL_COUNT: return int(np.sum(np.isfinite(arr)))
+                std_fn = np.nanstd if (ctx.finite is None and ctx.nan_count > 0) else np.std
+                return float(std_fn(vals, dtype=np.float64))
+            case MetricNames.FINITE_PIXEL_COUNT:
+                return len(ctx.finite) if ctx.finite is not None else arr.size - ctx.nan_count
             case MetricNames.HISTOGRAM_MIN:      return float(_hist_bounds(arr, ctx.s_min, ctx.s_max)[0])
             case MetricNames.HISTOGRAM_MAX:      return float(_hist_bounds(arr, ctx.s_min, ctx.s_max)[1])
             case MetricNames.HISTOGRAM_NAN_COUNT: return ctx.nan_count
-            case MetricNames.HISTOGRAM_COUNTS:   return _histogram_counts(arr, *_hist_bounds(arr, ctx.s_min, ctx.s_max))
+            case MetricNames.HISTOGRAM_COUNTS:   return _histogram_counts(arr, *_hist_bounds(arr, ctx.s_min, ctx.s_max), ctx)
             case MetricNames.NAN_FRACTION:       return ctx.nan_count / arr.size if arr.size else float("nan")
             case _:                              return None
 
@@ -262,6 +307,7 @@ class RasterProcessor:
     NAME:        str = ""
     DESCRIPTION: str = ""
     CHUNK_KIND  = ChunkKind.LEAF
+    REQUIRED_PROCESSORS: Tuple[str, ...] = ()
     METRICS:    Tuple[RasterMetricSpec, ...] = ()
     INPUT       = RecordSpec(axes=set(), kinds={"intensity"})
     OUTPUT      = "features"
@@ -270,20 +316,9 @@ class RasterProcessor:
 
     def run_chunk(self, record: Record) -> Dict:
         chunk = record.data.compute() if hasattr(record.data, "compute") else np.asarray(record.data)
-        nan_count = int(np.count_nonzero(np.isnan(chunk))) if np.issubdtype(chunk.dtype, np.floating) else 0
-        if chunk.size > 0 and nan_count == chunk.size:
-            ctx = MetricContext(s_min=float("nan"), s_max=float("nan"), all_nan=True, nan_count=nan_count)
-        else:
-            try:
-                s_min, s_max = float(np.nanmin(chunk)), float(np.nanmax(chunk))
-            except (TypeError, ValueError):
-                return {}
-            finite = None
-            if not (np.isfinite(s_min) and np.isfinite(s_max)):
-                # Inf pixels: mean, std and histogram range cover finite pixels only.
-                finite = chunk[np.isfinite(chunk)]
-                s_min, s_max = (float(finite.min()), float(finite.max())) if finite.size else (float("nan"), float("nan"))
-            ctx = MetricContext(s_min=s_min, s_max=s_max, nan_count=nan_count, finite=finite)
+        ctx = MetricContext.from_chunk(chunk, record.features)
+        if ctx is None:
+            return {}
         return {
             spec.name: val
             for spec in self.METRICS
@@ -325,6 +360,7 @@ class BasicMetricsProcessor(RasterProcessor):
 class HistogramProcessor(RasterProcessor):
     NAME        = "raster-histogram"
     DESCRIPTION = "Computes a per-image intensity histogram, merging per-chunk histograms onto a shared value range."
+    REQUIRED_PROCESSORS = ("raster-basic",)
     METRICS = (
         RasterMetricSpec(name=MetricNames.HISTOGRAM_MIN,       data_type=np.float32, aggregate_rows=_scalar_rows_agg(np.nanmin),
                          description="Lower bound of the histogram's value range."),

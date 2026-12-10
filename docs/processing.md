@@ -61,7 +61,7 @@ pixel-patrol process my-data/ -o results.parquet --loader bioio -e tif -e nd2 -e
 
 ## Processors
 
-Processors compute metrics from loaded pixel data and add columns to the table. All installed processors run by default; filter them with `--processors-include` or `--processors-exclude` (include takes precedence):
+Processors compute metrics from loaded pixel data and add columns to the table. All installed processors run by default; filter them with `--processors-include` or `--processors-exclude` (cannot be combined; `--processors-include` auto-enables required dependencies, `--processors-exclude` skips dependents with a warning):
 
 ```bash
 pixel-patrol process my-data/ -o results.parquet --processors-include raster-basic --processors-include thumbnail

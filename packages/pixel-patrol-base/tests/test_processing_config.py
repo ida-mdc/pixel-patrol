@@ -29,13 +29,12 @@ def test_processors_excluded_only():
     assert config.processors_excluded == {"HeavyProcessor"}
 
 
-def test_processors_both_set_warns(caplog):
-    with caplog.at_level("WARNING"):
+def test_processors_both_set_raises():
+    with pytest.raises(ValueError, match="Cannot set both processors_included and processors_excluded"):
         ProcessingConfig(
             processors_included={"BasicStats"},
             processors_excluded={"HeavyProcessor"},
         )
-    assert "processors_excluded will be ignored" in caplog.text
 
 
 # --- selected_file_extensions ---

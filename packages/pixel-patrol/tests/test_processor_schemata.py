@@ -1,3 +1,4 @@
+from dataclasses import replace
 import shutil
 import tempfile
 from pathlib import Path
@@ -7,6 +8,7 @@ import numpy as np
 import tifffile
 
 from pixel_patrol_base import api
+from pixel_patrol_base.core.processing import resolve_processor_dependencies
 from pixel_patrol_base.core.processing_config import ProcessingConfig
 from pixel_patrol_base.core.specs import is_record_matching_processor
 from pixel_patrol_base.plugin_registry import discover_processor_plugins
@@ -104,13 +106,20 @@ def test_all_processors_return_dict():
     loader = BioIoLoader()
     record = loader.load(str(tif_path))
 
-    processors = discover_processor_plugins()
+    processors = resolve_processor_dependencies(discover_processor_plugins())
+    outputs_by_proc = {}
     for processor in processors:
         if not is_record_matching_processor(record, processor.INPUT):
             continue
 
-        result = processor.run_chunk(record)
+        deps = tuple(getattr(processor, "REQUIRED_PROCESSORS", ()) or ())
+        proc_features = {}
+        for dep in deps:
+            proc_features.update(outputs_by_proc.get(dep, {}))
+        proc_record = replace(record, features=proc_features) if proc_features else record
+        result = processor.run_chunk(proc_record)
         assert isinstance(result, dict), (
             f"Processor '{processor.NAME}' returned {type(result).__name__} "
             f"instead of dict. Processors must return Dict from run_chunk()."
         )
+        outputs_by_proc[processor.NAME] = result

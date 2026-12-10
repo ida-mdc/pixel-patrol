@@ -68,7 +68,9 @@ Key rules:
 
 ## Processor
 
-Implement `PixelPatrolProcessor` to compute new metrics on loaded records — all members are required: `NAME`, `DESCRIPTION`, `CHUNK_KIND`, `INPUT`, `OUTPUT`, `OUTPUT_SCHEMA`, `OUTPUT_SCHEMA_DESCRIPTIONS`, `run_chunk`, `get_aggregation`.
+Implement `PixelPatrolProcessor` to compute new metrics on loaded records — required members: `NAME`, `DESCRIPTION`, `CHUNK_KIND`, `INPUT`, `OUTPUT`, `OUTPUT_SCHEMA`, `OUTPUT_SCHEMA_DESCRIPTIONS`, `run_chunk`, `get_aggregation` (`REQUIRED_PROCESSORS` is optional).
+
+If your `LEAF` processor needs outputs from another `LEAF` processor, set `REQUIRED_PROCESSORS = ("other-processor",)`. Those processors run first and their chunk outputs are available in `record.features`.
 
 ---
 
