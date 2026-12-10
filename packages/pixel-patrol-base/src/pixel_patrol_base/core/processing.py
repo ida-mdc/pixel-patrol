@@ -187,15 +187,38 @@ def _collect_related_processors(
     return reached, added_by
 
 
-def filter_processors(processors: List[Any], config: ProcessingConfig) -> List[Any]:
-    """Apply config.processors_included/excluded and resolve REQUIRED_PROCESSORS order."""
-    by_name = {p.NAME: p for p in processors}
-    unknown = (config.processors_included | config.processors_excluded) - by_name.keys()
+def check_processor_selection(processors: List[Any], included: Set[str], excluded: Set[str]) -> None:
+    """Raise if a name is unknown or both lists are given."""
+    by_name = {p.NAME for p in processors}
+    unknown = (included | excluded) - by_name
     if unknown:
-        raise UserValueError(f"Unknown processor(s): {', '.join(sorted(unknown))}. "
-                             f"Available: {', '.join(sorted(by_name))}.")
-    if config.processors_included and config.processors_excluded:
+        raise UserValueError(f"Unknown processor(s): {', '.join(sorted(unknown))}. Available: {', '.join(sorted(by_name))}.")
+    if included and excluded:
         raise UserValueError("Cannot set both processors_included and processors_excluded.")
+
+
+def processors_running_by_default(processors: List[Any]) -> List[Any]:
+    """Every processor that is not marked OPT_IN."""
+    return [p for p in processors if not getattr(p, "OPT_IN", False)]
+
+
+def without_excluded(processors: List[Any], excluded: Set[str]) -> List[Any]:
+    """The processors left when `excluded` are skipped, with every processor that requires one of them."""
+    dependents: Dict[str, List[str]] = {}
+    for p in processors:
+        for dep in getattr(p, "REQUIRED_PROCESSORS", ()) or ():
+            dependents.setdefault(dep, []).append(p.NAME)
+    excluded_names, skipped = _collect_related_processors(excluded, dependents)
+    for name, reasons in sorted(skipped.items()):
+        logger.warning("Skipping processor '%s': requires excluded processor(s) %s.", name, ", ".join(sorted(reasons)))
+    return [p for p in processors if p.NAME not in excluded_names]
+
+
+def filter_processors(processors: List[Any], config: ProcessingConfig) -> List[Any]:
+    """Apply config.processors_included/excluded and resolve REQUIRED_PROCESSORS order.
+    Processors marked OPT_IN only run when named in processors_included."""
+    by_name = {p.NAME: p for p in processors}
+    check_processor_selection(processors, config.processors_included, config.processors_excluded)
 
     if config.processors_included:
         deps = {p.NAME: [d for d in (getattr(p, "REQUIRED_PROCESSORS", ()) or ()) if d in by_name]
@@ -204,17 +227,8 @@ def filter_processors(processors: List[Any], config: ProcessingConfig) -> List[A
         for dep, requirers in sorted(auto_enabled.items()):
             logger.info("Auto-enabling processor '%s' (required by %s).", dep, ", ".join(sorted(requirers)))
         selected = [p for p in processors if p.NAME in selected_names]
-    elif config.processors_excluded:
-        dependents: Dict[str, List[str]] = {}
-        for p in processors:
-            for dep in getattr(p, "REQUIRED_PROCESSORS", ()) or ():
-                dependents.setdefault(dep, []).append(p.NAME)
-        excluded_names, skipped = _collect_related_processors(config.processors_excluded, dependents)
-        for name, reasons in sorted(skipped.items()):
-            logger.warning("Skipping processor '%s': requires excluded processor(s) %s.", name, ", ".join(sorted(reasons)))
-        selected = [p for p in processors if p.NAME not in excluded_names]
     else:
-        selected = list(processors)
+        selected = without_excluded(processors_running_by_default(processors), config.processors_excluded)
 
     return resolve_processor_dependencies(selected)
 
