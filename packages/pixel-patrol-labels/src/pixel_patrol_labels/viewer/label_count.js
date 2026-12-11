@@ -136,20 +136,11 @@ export default {
   required_inputs: ['label_count', 'label_ids'],
 
   info: [
-    'Shows the distribution of distinct label counts across records.',
+    'Shows the distribution of **distinct label IDs per mask** across groups.',
     '',
-    '**Exclude label IDs**',
+    '**Exclude label IDs** – removes the selected IDs before counting; masks with no remaining IDs count as zero.',
     '',
-    'Selected label IDs can be excluded from the label count.',
-    'By default, all label IDs are included.',
-    '',
-    'Only IDs present in a record affect its label count.',
-    'Records with no remaining label IDs have a label count of zero.',
-    '',
-    'Distributions are displayed separately for active groups.',
-    '',
-    'If all records with label data have the same label count, ' +
-    'a table is displayed instead of a plot.',
+    'If all masks have the same label count, it is summarized in a table instead of a plot.',
   ].join('\n'),
 
   requires(schema) {
