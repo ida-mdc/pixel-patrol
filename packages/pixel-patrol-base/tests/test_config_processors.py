@@ -40,11 +40,11 @@ class TestProcessorSelection:
         assert "raster-basic" in names
 
     def test_processors_default_all(self):
-        """Default config returns all processors unchanged."""
+        """Default config returns every processor that is not opt-in."""
         all_processors = discover_processor_plugins()
         filtered = _apply_processor_filter(all_processors, ProcessingConfig())
 
-        assert len(filtered) == len(all_processors)
+        assert {p.NAME for p in filtered} == {p.NAME for p in all_processors if not getattr(p, "OPT_IN", False)}
 
     def test_processors_both_included_and_excluded_raises(self):
         """Setting both included and excluded raises UserValueError."""

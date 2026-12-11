@@ -75,6 +75,9 @@ def test_processor_schemata():
     sample_record = project.loader.load(sample_file)
 
     for processor in processors:
+        # Opt-in processors only run when named, which this dataset does not do
+        if getattr(processor, "OPT_IN", False):
+            continue
         # Check if processor should run on the test dataset
         if not is_record_matching_processor(sample_record, processor.INPUT):
             continue

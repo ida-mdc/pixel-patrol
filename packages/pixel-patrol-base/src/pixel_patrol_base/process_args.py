@@ -41,11 +41,13 @@ class ProcessArg:
 PROCESS_ARGS = [
     # ── Basics ──
     ProcessArg("base_directory", argument=True, required=True,
-               type=click.Path(exists=True, file_okay=False, dir_okay=True, readable=True, path_type=Path),
-               help="Root folder containing your dataset."),
-    ProcessArg("output", flags=("--output", "-o"), metavar="PATH", required=True,
+               type=click.Path(exists=True, file_okay=True, dir_okay=True, readable=True, path_type=Path),
+               help="Root folder containing your dataset, or one image file: that image is sliced into tiles "
+                    "and the report is built for it alone."),
+    ProcessArg("output", flags=("--output", "-o"), metavar="PATH",
                type=click.Path(exists=False, file_okay=True, dir_okay=False, writable=True, path_type=Path),
-               help="Path for the output parquet file (e.g., my_project.parquet)."),
+               help="Path for the output parquet file (e.g., my_project.parquet). Without it the table is written to a "
+                    "temporary folder and the report opens right away."),
     ProcessArg("loader", flags=("--loader", "-l"), metavar="NAME", help=(
         "Loader plugin to use (e.g. bioio, zarr, tifffile). The loader opens image files and extracts "
         "image metadata. Without a loader, only basic file info is collected (name, size, extension).")),

@@ -19,6 +19,7 @@ export default {
   inputs: ['thumbnail_norm_min', 'thumbnail_norm_max', 'thumbnail_dtype', 'any metric column', 'name'],
   group: 'Visualization',
   scope: 'image',
+  requiresData: (ctx) => !ctx.singleImage,   // comparisons across images
   label: 'Image Thumbnails',
   shortLabel: 'Thumbnails',
   info: [

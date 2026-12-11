@@ -16,6 +16,7 @@ export default {
   inputs: ['modification_date'],
   group: 'File Stats',
   scope: 'file',
+  requiresData: (ctx) => !ctx.singleImage,   // comparisons across images
   multiPlot: true,
   info: [
     'High-level **file statistics** for the dataset.',
