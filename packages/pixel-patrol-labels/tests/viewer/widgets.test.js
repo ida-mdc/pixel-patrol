@@ -1,25 +1,15 @@
 import { describe, it, expect } from 'vitest';
-
 import extension from '../../src/pixel_patrol_labels/viewer/extension.json';
 
-const modules = import.meta.glob(
-  '../../src/pixel_patrol_labels/viewer/label_*.js',
-  { eager: true },
-);
+const modules = import.meta.glob('../../src/pixel_patrol_labels/viewer/label_*.js', { eager: true });
 
-const widgets = extension.plugins.map(file => {
-  const path = `../../src/pixel_patrol_labels/viewer/${file.replace(/^\.\//, '')}`;
-  return modules[path].default;
-});
+const widgets = extension.plugins.map(file =>
+  modules[`../../src/pixel_patrol_labels/viewer/${file.replace(/^\.\//, '')}`].default);
 
 function schema(over = {}) {
   return {
-    metricCols: [],
-    dimCols: [],
-    groupCols: [],
-    dimensionInfo: {},
-    allCols: [],
-    blobCols: [],
+    metricCols: [], dimCols: [], groupCols: [], dimensionInfo: {},
+    allCols: [], blobCols: [],
     ...over,
   };
 }
@@ -41,17 +31,13 @@ describe('widget contract', () => {
     (_name, plugin) => {
       expect(typeof plugin.id).toBe('string');
       expect(plugin.id.length).toBeGreaterThan(0);
-
       expect(typeof plugin.label).toBe('string');
       expect(plugin.label.length).toBeGreaterThan(0);
-
       expect(typeof plugin.requires).toBe('function');
       expect(typeof plugin.render).toBe('function');
-
       if ('overviewMessage' in plugin) {
         expect(typeof plugin.overviewMessage).toBe('function');
       }
-
       if ('overviewPlot' in plugin) {
         expect(typeof plugin.overviewPlot).toBe('function');
       }
@@ -60,31 +46,18 @@ describe('widget contract', () => {
 
   it('every widget hides itself when given an empty schema', () => {
     for (const plugin of widgets) {
-      expect(plugin.requires(schema())).toBe(false);
+      expect(plugin.requires(schema()), `${plugin.id} should be hidden on an empty schema`).toBe(false);
     }
   });
 });
 
 const ENABLING_SCHEMA = {
-  'label-presence': {
-    allCols: ['label_ids'],
-  },
-  'label-count': {
-    allCols: ['label_count', 'label_ids'],
-  },
-  'label-size-distribution': {
-    allCols: ['label_ids', 'label_areas'],
-  },
-  'label-size-distribution-per-id': {
-    allCols: ['label_ids', 'label_areas'],
-  },
-  'label-size-statistics': {
-    allCols: ['label_ids', 'label_areas', 'label_mean_size'],
-    metricCols: ['label_mean_size'],
-  },
-  'label-area-composition': {
-    allCols: ['label_ids', 'label_areas'],
-  },
+  'label-presence':                 { allCols: ['label_ids'] },
+  'label-count':                    { allCols: ['label_count', 'label_ids'] },
+  'label-size-distribution':        { allCols: ['label_ids', 'label_areas'] },
+  'label-size-distribution-per-id': { allCols: ['label_ids', 'label_areas'] },
+  'label-size-statistics':          { allCols: ['label_ids', 'label_areas', 'label_mean_size'], metricCols: ['label_mean_size'] },
+  'label-area-composition':         { allCols: ['label_ids', 'label_areas'] },
 };
 
 describe('widget requires()', () => {
@@ -101,13 +74,9 @@ describe('widget requires()', () => {
   );
 
   it('every label widget stays hidden on an intensity-only schema', () => {
-    const intensitySchema = schema({
-      allCols: ['mean_intensity', 'min_intensity', 'max_intensity'],
-      metricCols: ['mean_intensity', 'min_intensity', 'max_intensity'],
-    });
-
+    const cols = ['mean_intensity', 'min_intensity', 'max_intensity'];
     for (const plugin of widgets) {
-      expect(plugin.requires(intensitySchema)).toBe(false);
+      expect(plugin.requires(schema({ allCols: cols, metricCols: cols })), `${plugin.id} should be hidden`).toBe(false);
     }
   });
 });
