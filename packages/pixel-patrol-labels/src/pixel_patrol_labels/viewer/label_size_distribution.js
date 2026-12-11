@@ -1,12 +1,3 @@
-/**
- * Global label size distribution plugin.
- *
- * Displays the pooled size distribution of label occurrences.
- * Selected label IDs can optionally be excluded.
- */
-
-const MAX_BINS = 100;
-
 import {
   queryLabelIds,
   buildLabelIdSelector,
@@ -16,29 +7,26 @@ import {
   querySizeUnit,
 } from './shared.js';
 
-/**
- * Calculate global statistics without unnesting the lists.
- */
-async function querySizeStats(ctx, excludedIds = []) {
-  const { andWhere } = ctx.sql;
+const MAX_BINS = 100;
+const HISTOGRAM_CACHE_SIZE = 8;
 
-  const condition = excludedIds.length
+// Excluding IDs needs label_ids to filter the areas.
+function labelCondition(excludedIds) {
+  return excludedIds.length
     ? '"label_areas" IS NOT NULL AND "label_ids" IS NOT NULL'
     : '"label_areas" IS NOT NULL';
+}
 
+// Global min/max label size and number of label occurrences, without unnesting the lists.
+async function querySizeStats(ctx, excludedIds = []) {
   const [row] = await ctx.queryRows(`
     WITH masks AS (
       SELECT ${filteredLabelAreasExpr(excludedIds)} AS areas
-      FROM pp_data
-      ${andWhere(ctx.where, condition)}
+      FROM pp_data ${ctx.sql.andWhere(ctx.where, labelCondition(excludedIds))}
     )
-    SELECT
-      MIN(list_min(areas)) AS min_size,
-      MAX(list_max(areas)) AS max_size,
-      SUM(len(areas)) AS label_total
+    SELECT MIN(list_min(areas)) AS min_size, MAX(list_max(areas)) AS max_size, SUM(len(areas)) AS label_total
     FROM masks
   `);
-
   return {
     min: Number(row?.min_size ?? 0),
     max: Number(row?.max_size ?? 0),
@@ -46,250 +34,116 @@ async function querySizeStats(ctx, excludedIds = []) {
   };
 }
 
-/**
- * Adaptive bin count based on the square-root rule (overview).
- */
+// Adaptive bin count for the overview (square-root rule).
 function getBinCount(total) {
-  return Math.min(
-    MAX_BINS,
-    Math.max(20, Math.ceil(Math.sqrt(total)))
-  );
+  return Math.min(MAX_BINS, Math.max(20, Math.ceil(Math.sqrt(total))));
 }
 
-/**
- * Calculate histogram frequencies directly in DuckDB.
- */
-async function queryHistogram(
-  ctx, stats, logarithmic, excludedIds = [],
-  nBins = getBinCount(stats.total)
-) {
+// Per-group histogram over shared bin boundaries, binned in DuckDB.
+async function queryHistogram(ctx, stats, logarithmic, excludedIds = [], nBins = getBinCount(stats.total)) {
   const { andWhere, groupExpr } = ctx.sql;
-
-  const condition = excludedIds.length
-  ? '"label_areas" IS NOT NULL AND "label_ids" IS NOT NULL'
-  : '"label_areas" IS NOT NULL';
-
-  const min = logarithmic
-    ? Math.log10(stats.min)
-    : stats.min;
-
-  const max = logarithmic
-    ? Math.log10(stats.max)
-    : stats.max;
-
+  const min = logarithmic ? Math.log10(stats.min) : stats.min;
+  const max = logarithmic ? Math.log10(stats.max) : stats.max;
   const step = (max - min) / nBins;
-
-  const valueExpr = logarithmic
-    ? 'LOG10(label_size)'
-    : 'label_size';
+  const valueExpr = logarithmic ? 'LOG10(label_size)' : 'label_size';
 
   const rows = await ctx.queryRows(`
     WITH labels AS (
-      SELECT
-        ${groupExpr()},
-        UNNEST(${filteredLabelAreasExpr(excludedIds)}) AS label_size
-      FROM pp_data
-      ${andWhere(ctx.where, condition)}
+      SELECT ${groupExpr()}, UNNEST(${filteredLabelAreasExpr(excludedIds)}) AS label_size
+      FROM pp_data ${andWhere(ctx.where, labelCondition(excludedIds))}
     ),
     binned AS (
-      SELECT
-        __group__,
-        LEAST(
-          ${nBins - 1},
-          GREATEST(
-            0,
-            CAST(
-              FLOOR((${valueExpr} - ${min}) / ${step})
-              AS INTEGER
-            )
-          )
-        ) AS bin
+      SELECT __group__,
+        LEAST(${nBins - 1}, GREATEST(0, CAST(FLOOR((${valueExpr} - ${min}) / ${step}) AS INTEGER))) AS bin
       FROM labels
     )
-    SELECT
-      __group__,
-      bin,
-      COUNT(*) AS frequency
+    SELECT __group__, bin, COUNT(*) AS frequency
     FROM binned
     GROUP BY __group__, bin
     ORDER BY __group__, bin
   `);
-
   return { rows, min, step, nBins };
 }
 
-/**
- * Build filled step histograms using shared bin boundaries.
- */
+// One filled step line per group, using the shared bin edges.
 function buildTraces(ctx, histogram, logarithmic) {
   const { rows, min, step, nBins } = histogram;
 
   const frequencies = new Map();
-
-  for (const row of rows) {
-    const group = String(row.__group__);
-
-    if (!frequencies.has(group)) {
-      frequencies.set(group, new Array(nBins).fill(0));
-    }
-
-    frequencies.get(group)[Number(row.bin)] =
-      Number(row.frequency);
+  for (const r of rows) {
+    const g = String(r.__group__);
+    if (!frequencies.has(g)) frequencies.set(g, new Array(nBins).fill(0));
+    frequencies.get(g)[Number(r.bin)] = Number(r.frequency);
   }
 
-  const edges = Array.from(
-    { length: nBins + 1 },
-    (_, i) => {
-      const value = min + i * step;
-      return logarithmic ? 10 ** value : value;
+  const edges = Array.from({ length: nBins + 1 }, (_, i) => {
+    const value = min + i * step;
+    return logarithmic ? 10 ** value : value;
+  });
+
+  return ctx.groups.flatMap(g => {
+    const counts = frequencies.get(String(g));
+    if (!counts) return [];
+
+    const x = [], y = [], customdata = [];
+    for (let i = 0; i < nBins; i++) {
+      const range = [edges[i], edges[i + 1]];
+      x.push(...range);
+      y.push(counts[i], counts[i]);
+      customdata.push(range, range);
     }
-  );
-
-  return ctx.groups
-    .filter(g => frequencies.has(String(g)))
-    .map(g => {
-      const counts = frequencies.get(String(g));
-
-      const x = [];
-      const y = [];
-      const customdata = [];
-
-      for (let i = 0; i < nBins; i++) {
-        const left = edges[i];
-        const right = edges[i + 1];
-        const count = counts[i];
-
-        x.push(left, right);
-        y.push(count, count);
-
-        customdata.push(
-          [left, right],
-          [left, right]
-        );
-      }
-
-      return {
-        type: 'scatter',
-        mode: 'lines',
-        fill: 'tozeroy',
-        opacity: 0.6,
-
-        name: ctx.groupLabel(g),
-
-        x,
-        y,
-        customdata,
-
-        line: {
-          color: ctx.color.group(g),
-          width: 1.5,
-          shape: 'linear',
-        },
-
-        hovertemplate:
-          'Size range: %{customdata[0]:.4g} – ' +
-          '%{customdata[1]:.4g}<br>' +
-          'Label occurrences: %{y:d}' +
-          '<extra>%{fullData.name}</extra>',
-      };
-    });
+    return [{
+      type: 'scatter', mode: 'lines', fill: 'tozeroy', opacity: 0.6,
+      name: ctx.groupLabel(g), x, y, customdata,
+      line: { color: ctx.color.group(g), width: 1.5, shape: 'linear' },
+      hovertemplate: 'Size range: %{customdata[0]:.4g} – %{customdata[1]:.4g}<br>' +
+        'Label occurrences: %{y:d}<extra>%{fullData.name}</extra>',
+    }];
+  });
 }
 
-/**
- * Shared plot layout.
- */
-function buildLayout(ctx, logarithmic, mini = false, unit = 'pixels / voxels') {
+// Shared layout for the full plot and the overview tile.
+function buildLayout(ctx, logarithmic, { mini = false, unit } = {}) {
+  const legend = !mini && ctx.groups.length > 1;
+  const ticks = mini ? { tickmode: 'auto', nticks: 4 } : logarithmic ? { dtick: 'D2' } : { nticks: 8 };
   return {
     xaxis: {
-      title: mini
-        ? 'Label size'
-        : `Label size (${unit})`,
-
+      title: mini ? 'Label size' : `Label size (${unit})`,
       type: logarithmic ? 'log' : 'linear',
       tickformat: '~s',
-
-      ...(mini
-        ? {
-            tickmode: 'auto',
-            nticks: 4,
-          }
-        : logarithmic
-          ? {
-              dtick: 'D2',
-            }
-          : {
-              nticks: 8,
-            }),
+      ...ticks,
     },
-
-    yaxis: {
-      title: mini ? '' : 'Number of label occurrences',
-      rangemode: 'tozero',
-      tickformat: 'd',
-      showticklabels: !mini,
-    },
-
-    showlegend: !mini && ctx.groups.length > 1,
-
-    ...(mini ? {} : {
-      title: { text: 'Global Label Size Distribution' },
-      height: 420,
-    }),
+    yaxis: { title: mini ? '' : 'Number of label occurrences', rangemode: 'tozero', tickformat: 'd', showticklabels: !mini },
+    showlegend: legend,
+    ...(legend ? { legend: ctx.plot.plotlyLegendConfig } : {}),
+    ...(mini ? {} : { title: { text: 'Global Label Size Distribution' }, height: 420 }),
   };
 }
 
-/**
- * Table rows for invariant label sizes.
- */
 function invariantRows(stats) {
-  return [[
-    stats.min.toLocaleString(),
-    stats.total.toLocaleString(),
-  ]];
+  return [[stats.min.toLocaleString(), stats.total.toLocaleString()]];
 }
 
-/**
- * Build controls using PixelPatrol's existing form styles.
- */
+// Linear/logarithmic toggle and bin count slider.
 function buildControls(container) {
   const controls = buildControlsContainer(container);
+  const logToggle = buildToggle(controls, { leftLabel: 'Linear bins', rightLabel: 'Logarithmic bins', checked: true });
 
-  // Linear / logarithmic switch.
-  const logToggle = buildToggle(controls, {
-    leftLabel: 'Linear bins',
-    rightLabel: 'Logarithmic bins',
-    checked: true,
-  });
-
-  // Interactive bin count.
   const binWrap = document.createElement('label');
+  binWrap.style.cssText = 'display:flex;align-items:center;gap:8px';
 
-  binWrap.style.cssText =
-    'display:flex;align-items:center;gap:8px';
-
-  const binLabel = document.createElement('span');
-  binLabel.textContent = 'Bins:';
-
-  const binSlider = document.createElement('input');
-  binSlider.type = 'range';
-  binSlider.className = 'form-range';
-  binSlider.min = '5';
-  binSlider.max = String(MAX_BINS);
-  binSlider.step = '1';
-  binSlider.value = '20';
+  const binLabel = Object.assign(document.createElement('span'), { textContent: 'Bins:' });
+  const binSlider = Object.assign(document.createElement('input'), {
+    type: 'range', className: 'form-range', min: '5', max: String(MAX_BINS), step: '1', value: '20',
+  });
   binSlider.style.width = '120px';
   binSlider.setAttribute('aria-label', 'Number of bins');
 
-  const binValue = document.createElement('span');
-  binValue.textContent = binSlider.value;
-
-  binSlider.addEventListener('input', () => {
-    binValue.textContent = binSlider.value;
-  });
+  const binValue = Object.assign(document.createElement('span'), { textContent: binSlider.value });
+  binSlider.addEventListener('input', () => { binValue.textContent = binSlider.value; });
 
   binWrap.append(binLabel, binSlider, binValue);
   controls.appendChild(binWrap);
-
   return { controls, logToggle, binSlider };
 }
 
@@ -300,7 +154,6 @@ export default {
   group: 'Labels',
   segmentationTypes: ['semantic', 'instance'],
   scope: 'image',
-
   required_inputs: ['label_areas', 'label_ids'],
 
   info: [
@@ -330,229 +183,106 @@ export default {
   ].join('\n'),
 
   requires(schema) {
-    return (
-      schema.allCols.includes('label_areas') &&
-      schema.allCols.includes('label_ids')
-    );
+    return schema.allCols.includes('label_areas') && schema.allCols.includes('label_ids');
   },
 
   async overviewMessage(ctx) {
-    const stats = await querySizeStats(ctx);
-    const unit = await querySizeUnit(ctx);
-
-    if (!stats.total) {
-      return 'No label data available.';
-    }
+    const [stats, unit] = await Promise.all([querySizeStats(ctx), querySizeUnit(ctx)]);
+    if (!stats.total) return 'No label data available.';
 
     if (stats.min === stats.max) {
-      return (
-        `All <strong>${stats.total.toLocaleString()}</strong> ` +
-        'label occurrences have a size of ' +
-        `<strong>${stats.min.toLocaleString()}</strong> ` +
-        `${unit}.`
-      );
+      return `All <strong>${stats.total.toLocaleString()}</strong> label occurrences have a size of ` +
+        `<strong>${stats.min.toLocaleString()}</strong> ${unit}.`;
     }
-
-    return (
-      `<strong>${stats.total.toLocaleString()}</strong> label occurrences ` +
-      'with sizes ranging from ' +
-      `<strong>${stats.min.toLocaleString()}</strong> to ` +
-      `<strong>${stats.max.toLocaleString()}</strong> ` +
-      `${unit}.`
-    );
+    return `<strong>${stats.total.toLocaleString()}</strong> label occurrences with sizes ranging from ` +
+      `<strong>${stats.min.toLocaleString()}</strong> to <strong>${stats.max.toLocaleString()}</strong> ${unit}.`;
   },
 
   async overviewPlot(container, ctx) {
     const stats = await querySizeStats(ctx);
-
-    if (!stats.total) {
-      return false;
-    }
+    if (!stats.total) return false;
 
     if (stats.min === stats.max) {
-      ctx.plot.tilePreviewTable(
-        container,
-        ['Label size', 'Label occurrences'],
-        invariantRows(stats)
-      );
-
+      ctx.plot.tilePreviewTable(container, ['Label size', 'Label occurrences'], invariantRows(stats));
       return true;
     }
 
-    const histogram = await queryHistogram(
-      ctx, stats, true
-    );
-
-    ctx.plot.appendMini(
-      container,
-      buildTraces(ctx, histogram, true),
-      buildLayout(ctx, true, true)
-    );
-
+    const histogram = await queryHistogram(ctx, stats, true);
+    ctx.plot.appendMini(container, buildTraces(ctx, histogram, true), buildLayout(ctx, true, { mini: true }));
     return true;
   },
 
-async render(container, ctx) {
-  // Query available label IDs.
-  const labelIds = await queryLabelIds(ctx);
-  const unit = await querySizeUnit(ctx);
+  async render(container, ctx) {
+    const [labelIds, unit] = await Promise.all([queryLabelIds(ctx), querySizeUnit(ctx)]);
+    const { controls, logToggle, binSlider } = buildControls(container);
 
-  const { controls, logToggle, binSlider } =
-    buildControls(container);
+    const plotRoot = document.createElement('div');
+    container.appendChild(plotRoot);
 
-  const plotRoot = document.createElement('div');
-  container.appendChild(plotRoot);
+    // Stats and histograms are cached for the current ID selection.
+    let excludedIds = [];
+    let stats = null;
+    const histogramCache = new Map();
 
-  // Currently excluded label IDs.
-  let excludedIds = [];
+    async function draw() {
+      const logarithmic = logToggle.checked;
+      const nBins = Number(binSlider.value);
+      const key = `${logarithmic}:${nBins}`;
 
-  // Cache statistics for the current ID selection.
-  let stats = null;
+      logToggle.disabled = true;
+      binSlider.disabled = true;
+      selector.setDisabled(true);
+      try {
+        stats ??= await querySizeStats(ctx, excludedIds);
 
-  // Cache histograms for the current ID selection.
-  const histogramCache = new Map();
-
-  /**
-   * Query and render the current distribution.
-   */
-  async function draw() {
-    const logarithmic = logToggle.checked;
-    const nBins = Number(binSlider.value);
-
-    const key = `${logarithmic}:${nBins}`;
-
-    logToggle.disabled = true;
-    binSlider.disabled = true;
-    selector.setDisabled(true);
-
-    try {
-      if (stats === null) {
-        stats = await querySizeStats(ctx, excludedIds);
-      }
-
-      // Remove previous Plotly plots.
-      for (const plot of plotRoot.querySelectorAll(
-        '.js-plotly-plot'
-      )) {
-        Plotly.purge(plot);
-      }
-
-      plotRoot.replaceChildren();
-
-      // No remaining labels.
-      if (!stats.total) {
-        plotRoot.textContent = excludedIds.length
-          ? 'No labels remain after excluding the selected IDs.'
-          : 'No label data available.';
-
-        return;
-      }
-
-      // No variance: show an invariant table.
-      if (stats.min === stats.max) {
-        ctx.plot.invariantTable(plotRoot, {
-          title: 'Label sizes with no variance',
-          headers: [
-            `Label size (${unit})`,
-            'Number of label occurrences',
-          ],
-          rows: invariantRows(stats),
-        });
-
-        return;
-      }
-
-      if (!histogramCache.has(key)) {
-        histogramCache.set(
-          key,
-          await queryHistogram(
-            ctx,
-            stats,
-            logarithmic,
-            excludedIds,
-            nBins
-          )
-        );
-
-        // Bound the cache to eight aggregated histograms.
-        if (histogramCache.size > 8) {
-          const oldestKey =
-            histogramCache.keys().next().value;
-
-          histogramCache.delete(oldestKey);
+        for (const plot of plotRoot.querySelectorAll('.js-plotly-plot')) {
+          Plotly.purge(plot);
         }
+        plotRoot.replaceChildren();
+
+        if (!stats.total) {
+          const message = excludedIds.length
+            ? 'No labels remain after excluding the selected IDs.'
+            : 'No label data available.';
+          plotRoot.innerHTML = `<div class="no-data">${message}</div>`;
+          return;
+        }
+
+        if (stats.min === stats.max) {
+          ctx.plot.invariantTable(plotRoot, {
+            title: 'Label sizes with no variance',
+            headers: [`Label size (${unit})`, 'Number of label occurrences'],
+            rows: invariantRows(stats),
+          });
+          return;
+        }
+
+        if (!histogramCache.has(key)) {
+          histogramCache.set(key, await queryHistogram(ctx, stats, logarithmic, excludedIds, nBins));
+          if (histogramCache.size > HISTOGRAM_CACHE_SIZE) histogramCache.delete(histogramCache.keys().next().value);
+        }
+
+        ctx.plot.append(plotRoot, buildTraces(ctx, histogramCache.get(key), logarithmic), buildLayout(ctx, logarithmic, { unit }));
+      } catch (error) {
+        console.error('Label size distribution:', error);
+        plotRoot.innerHTML = '<div class="no-data">Could not calculate label size distribution.</div>';
+      } finally {
+        logToggle.disabled = false;
+        binSlider.disabled = false;
+        selector.setDisabled(false);
       }
-
-      const histogram = histogramCache.get(key);
-
-      await ctx.plot.append(
-        plotRoot,
-        buildTraces(ctx, histogram, logarithmic),
-        buildLayout(ctx, logarithmic, false, unit)
-      );
-
-    } finally {
-      logToggle.disabled = false;
-      binSlider.disabled = false;
-      selector.setDisabled(false);
     }
-  }
 
-  /**
-   * Apply a new label ID selection.
-   */
-  const selector = buildLabelIdSelector(
-    controls,
-    labelIds,
-    async selectedIds => {
-      const previousIds = excludedIds;
-
+    // A new ID selection invalidates the caches.
+    const selector = buildLabelIdSelector(controls, labelIds, selectedIds => {
       excludedIds = selectedIds;
-
-      // Invalidate caches when the selection changes.
       stats = null;
       histogramCache.clear();
+      return draw();
+    });
 
-      try {
-        await draw();
-
-      } catch (error) {
-        // Restore the previous selection on failure.
-        excludedIds = previousIds;
-        stats = null;
-        histogramCache.clear();
-
-        try {
-          await draw();
-        } catch {
-          plotRoot.textContent =
-            'Could not calculate label size distribution.';
-        }
-
-        throw error;
-      }
-    }
-  );
-
-  /**
-   * Handle changes to the display controls.
-   */
-  async function redraw() {
-    try {
-      await draw();
-
-    } catch (error) {
-      console.error('Label size distribution:', error);
-
-      plotRoot.textContent =
-        'Could not calculate label size distribution.';
-    }
-  }
-
-  logToggle.addEventListener('change', redraw);
-  binSlider.addEventListener('change', redraw);
-
-  // Initial rendering with all label IDs included.
-  await redraw();
-},
+    logToggle.addEventListener('change', draw);
+    binSlider.addEventListener('change', draw);
+    await draw();
+  },
 };
