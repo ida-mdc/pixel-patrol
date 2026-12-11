@@ -33,16 +33,14 @@ return [...new Set(
 }
 
 
-/**
- * Sort label IDs numerically without losing integer precision.
- */
-export function sortLabelIds(ids) {
-return [...ids].sort((a, b) => {
-    const x = BigInt(a);
-    const y = BigInt(b);
+// Compare label IDs numerically without losing integer precision.
+export function compareLabelIds(a, b) {
+  const x = BigInt(a), y = BigInt(b);
+  return x < y ? -1 : x > y ? 1 : 0;
+}
 
-    return x < y ? -1 : x > y ? 1 : 0;
-});
+export function sortLabelIds(ids) {
+  return [...ids].sort(compareLabelIds);
 }
 
 

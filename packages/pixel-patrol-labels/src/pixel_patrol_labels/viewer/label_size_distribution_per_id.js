@@ -1,32 +1,24 @@
-const NUM_COL = 'label_size';
 import {
   queryLabelIds,
   buildLabelIdSelector,
   filteredLabelIdsExpr,
   filteredLabelAreasExpr,
   sortLabelIds,
+  compareLabelIds,
   buildControlsContainer,
   buildToggle,
   querySizeUnit,
 } from './shared.js';
 
-// ---------------------------------------------------------------------------
-// SQL data source
-// ---------------------------------------------------------------------------
+const NUM_COL = 'label_size';
 
+// One row per label occurrence; relative sizes are fractions of the original mask size.
 function buildSource(ctx, relative = false, excludedIds = []) {
   const { andWhere, groupExpr } = ctx.sql;
-
-  const sizeExpr = relative
-    ? 'label_area::DOUBLE / NULLIF(mask_size, 0)'
-    : 'label_area';
+  const sizeExpr = relative ? 'label_area::DOUBLE / NULLIF(mask_size, 0)' : 'label_area';
 
   const table = `(
-    SELECT
-      file_row_number,
-      __group__,
-      label_id,
-      ${sizeExpr} AS ${NUM_COL}
+    SELECT file_row_number, __group__, label_id, ${sizeExpr} AS ${NUM_COL}
     FROM (
       SELECT
         file_row_number,
@@ -34,27 +26,15 @@ function buildSource(ctx, relative = false, excludedIds = []) {
         UNNEST(${filteredLabelIdsExpr(excludedIds)}) AS label_id,
         UNNEST(${filteredLabelAreasExpr(excludedIds)}) AS label_area,
         list_sum("label_areas") AS mask_size
-      FROM pp_data
-      ${andWhere(
-        ctx.where,
-        '"label_ids" IS NOT NULL AND "label_areas" IS NOT NULL'
-      )}
+      FROM pp_data ${andWhere(ctx.where, '"label_ids" IS NOT NULL AND "label_areas" IS NOT NULL')}
     ) AS expanded_labels
-    WHERE label_id IS NOT NULL
-      AND label_area IS NOT NULL
+    WHERE label_id IS NOT NULL AND label_area IS NOT NULL
   ) AS label_data`;
 
-  return {
-    table,
-    where: '',
-  };
+  return { table, where: '' };
 }
 
-
-// ---------------------------------------------------------------------------
-// Summary statistics
-// ---------------------------------------------------------------------------
-
+// Per (group, label ID) summary stats in the shape renderDistribution expects.
 async function queryStats(ctx, source) {
   return ctx.queryRows(`
     SELECT
@@ -74,136 +54,67 @@ async function queryStats(ctx, source) {
   `);
 }
 
-
-function getLabelIds(stats) {
-  return sortLabelIds(
-    [...new Set(stats.map(row => String(row.__cat__)))]
-  );
-}
-
-
+// Total occurrences, global min/max size and sorted label IDs.
 function getSummary(stats) {
-  let total = 0;
-  let min = Infinity;
-  let max = -Infinity;
-
-  for (const row of stats) {
-    total += Number(row.n);
-    min = Math.min(min, Number(row.mn));
-    max = Math.max(max, Number(row.mx));
+  let total = 0, min = Infinity, max = -Infinity;
+  const ids = new Set();
+  for (const r of stats) {
+    total += Number(r.n);
+    min = Math.min(min, Number(r.mn));
+    max = Math.max(max, Number(r.mx));
+    ids.add(String(r.__cat__));
   }
-
-  return {
-    total,
-    min,
-    max,
-    ids: getLabelIds(stats),
-  };
+  return { total, min, max, ids: sortLabelIds([...ids]) };
 }
 
-
-// ---------------------------------------------------------------------------
-// Grouping
-// ---------------------------------------------------------------------------
-
+// Groups color the violins; only groups present in the queried rows are shown.
 function buildSeries(ctx) {
   return {
     isCategory: false,
     sql: '__group__',
-
     build(rows) {
-      const present = new Set(
-        rows.map(row => String(row.__group__))
-      );
-
+      const present = new Set(rows.map(r => String(r.__group__)));
       return {
-        groups: ctx.groups
-          .map(String)
-          .filter(group => present.has(group)),
-
-        colorFn: group => ctx.color.group(group),
-        labelFn: group => ctx.groupLabel(group),
+        groups: ctx.groups.flatMap(g => present.has(String(g)) ? [String(g)] : []),
+        colorFn: g => ctx.color.group(g),
+        labelFn: g => ctx.groupLabel(g),
       };
     },
   };
 }
 
-
-// ---------------------------------------------------------------------------
-// Formatting and invariant tables
-// ---------------------------------------------------------------------------
-
 function sizeLabel(relative, unit) {
-  return relative
-    ? 'Relative label size (%)'
-    : `Label size (${unit})`;
+  return relative ? 'Relative label size (%)' : `Label size (${unit})`;
 }
-
 
 function formatSize(value, relative) {
   const number = Number(value);
-
-  return relative
-    ? `${(number * 100).toFixed(2)}%`
-    : number.toLocaleString();
+  return relative ? `${(number * 100).toFixed(2)}%` : number.toLocaleString();
 }
-
 
 function renderInvariantTable(container, ctx, stats, relative, unit) {
   const grouped = ctx.groups.length > 1;
-
-  const headers = [
-    'Label ID',
-    ...(grouped ? ['Group'] : []),
-    sizeLabel(relative, unit),
-    'Occurrences',
-  ];
-
-  const rows = [...stats]
-    .sort((a, b) => {
-      const x = BigInt(a.__cat__);
-      const y = BigInt(b.__cat__);
-
-      return x < y ? -1 : x > y ? 1 : 0;
-    })
-    .map(row => [
-      String(row.__cat__),
-
-      ...(grouped
-        ? [ctx.groupLabel(String(row.__group__))]
-        : []),
-
-      formatSize(row.mn, relative),
-      Number(row.n).toLocaleString(),
-    ]);
-
   ctx.plot.invariantTable(container, {
     title: 'Label sizes with no variance',
-    headers,
-    rows,
+    headers: ['Label ID', ...(grouped ? ['Group'] : []), sizeLabel(relative, unit), 'Occurrences'],
+    rows: [...stats]
+      .sort((a, b) => compareLabelIds(a.__cat__, b.__cat__))
+      .map(r => [
+        String(r.__cat__),
+        ...(grouped ? [ctx.groupLabel(String(r.__group__))] : []),
+        formatSize(r.mn, relative),
+        Number(r.n).toLocaleString(),
+      ]),
   });
 }
 
-
-// ---------------------------------------------------------------------------
-// Distribution plot
-// ---------------------------------------------------------------------------
-
-async function renderDistribution(
-  container,
-  ctx,
-  source,
-  stats,
-  relative,
-  unit
-) {
+// Violins per label ID, colored by group, or a table when all sizes are equal.
+async function renderDistribution(container, ctx, source, stats, relative, unit) {
   const summary = getSummary(stats);
-
   if (!summary.total) {
-    container.textContent = 'No label data available.';
+    container.innerHTML = '<div class="no-data">No label data available.</div>';
     return;
   }
-
   if (summary.min === summary.max) {
     renderInvariantTable(container, ctx, stats, relative, unit);
     return;
@@ -212,65 +123,23 @@ async function renderDistribution(
   await ctx.plot.engine.renderDistribution(container, ctx, {
     numCol: NUM_COL,
     source,
-
     catSql: 'CAST(label_id AS VARCHAR)',
     catLabel: 'Label ID',
-
     yLabel: sizeLabel(relative, unit),
     title: 'Label Size Distribution per ID',
-
     series: buildSeries(ctx),
-
     stats,
-
     showSignificance: false,
-
-    maxRawPoints:
-      ctx.plot.engine.CONSTANTS.MAX_VIOLIN_POINTS,
-
+    maxRawPoints: ctx.plot.engine.CONSTANTS.MAX_VIOLIN_POINTS,
     layout: {
-      xaxis: {
-        title: 'Label ID',
-        type: 'category',
-        categoryorder: 'array',
-        categoryarray: summary.ids,
-      },
-
-      yaxis: {
-        title: sizeLabel(relative, unit),
-        rangemode: 'tozero',
-        tickformat: relative ? '.1%' : '~s',
-      },
-
+      xaxis: { title: 'Label ID', type: 'category', categoryorder: 'array', categoryarray: summary.ids },
+      yaxis: { title: sizeLabel(relative, unit), rangemode: 'tozero', tickformat: relative ? '.1%' : '~s' },
       violinmode: 'group',
       boxmode: 'group',
-
       height: 420,
     },
   });
 }
-
-
-// ---------------------------------------------------------------------------
-// Controls
-// ---------------------------------------------------------------------------
-
-function buildControls(container) {
-  const controls = buildControlsContainer(container);
-
-  const relativeToggle = buildToggle(controls, {
-    leftLabel: 'Absolute size',
-    rightLabel: 'Relative size',
-    checked: false,
-  });
-
-  return { controls, relativeToggle };
-}
-
-
-// ---------------------------------------------------------------------------
-// Widget
-// ---------------------------------------------------------------------------
 
 export default {
   id: 'label-size-distribution-per-id',
@@ -279,22 +148,13 @@ export default {
   group: 'Labels',
   segmentationTypes: ['semantic'],
   scope: 'image',
-  required_inputs: [
-    'label_ids',
-    'label_areas',
-  ],
+  required_inputs: ['label_ids', 'label_areas'],
 
   info: [
     'Shows the distribution of label sizes per label ID across masks.',
     '',
     'Each data point represents the size of a specific label ID within one mask.',
     'Disconnected regions with the same ID in a mask are counted together.',
-    '',
-    '**Segmentation type**',
-    '',
-    'For instance segmentation, label sizes usually represent individual object sizes.',
-    'For semantic segmentation, label sizes represent total class areas or volumes.',
-    '',
     'Only masks containing the respective label ID are included.',
     'Missing label IDs are not treated as zero-sized labels.',
     '',
@@ -318,238 +178,114 @@ export default {
     '',
     '**Segmentation type**',
     '',
-    'This widget is particularly useful for semantic segmentation, where label IDs have a consistent meaning across masks.',
+    'For semantic segmentation, label sizes represent total class areas or volumes.',
+    'This widget is particularly useful there, since label IDs have a consistent meaning across masks.',
     '',
-    'For instance segmentation, comparisons across masks are only meaningful if label IDs are consistent across those masks.',
+    'For instance segmentation, label sizes usually represent individual object sizes.',
+    'Comparisons across masks are only meaningful if label IDs are consistent across those masks.',
   ].join('\n'),
 
   requires(schema) {
-    return (
-      schema.allCols.includes('label_ids') &&
-      schema.allCols.includes('label_areas')
-    );
+    return schema.allCols.includes('label_ids') && schema.allCols.includes('label_areas');
   },
-
-
-  // -------------------------------------------------------------------------
-  // Overview message
-  // -------------------------------------------------------------------------
 
   async overviewMessage(ctx) {
-    const source = buildSource(ctx, false);
-
     const [row] = await ctx.queryRows(`
-      SELECT
-        COUNT(DISTINCT label_id) AS label_count,
-        COUNT(*) AS occurrence_count
-      FROM ${source.table}
+      SELECT COUNT(DISTINCT label_id) AS label_count, COUNT(*) AS occurrence_count
+      FROM ${buildSource(ctx).table}
     `);
-
     const labelCount = Number(row?.label_count ?? 0);
     const occurrenceCount = Number(row?.occurrence_count ?? 0);
+    if (!occurrenceCount) return 'No label data available.';
 
-    if (!occurrenceCount) {
-      return 'No label data available.';
-    }
-
-    return `
-      <strong>${labelCount.toLocaleString()}</strong>
-      distinct label IDs across
-      <strong>${occurrenceCount.toLocaleString()}</strong>
-      label occurrences.
-    `;
+    return `<strong>${labelCount.toLocaleString()}</strong> distinct label IDs across ` +
+      `<strong>${occurrenceCount.toLocaleString()}</strong> label occurrences.`;
   },
 
-
-  // -------------------------------------------------------------------------
-  // Overview plot
-  // -------------------------------------------------------------------------
-
   async overviewPlot(container, ctx) {
-  const source = buildSource(ctx, false);
+    const source = buildSource(ctx);
+    const stats = await queryStats(ctx, source);
+    const summary = getSummary(stats);
+    if (!summary.total) return false;
 
-  const stats = await queryStats(ctx, source);
-  const summary = getSummary(stats);
-
-  if (!summary.total) {
-    return false;
-  }
-
-  if (summary.min === summary.max) {
-    ctx.plot.tilePreviewTable(
-      container,
-      ['Label IDs', 'Label size', 'Occurrences'],
-      [[
+    if (summary.min === summary.max) {
+      ctx.plot.tilePreviewTable(container, ['Label IDs', 'Label size', 'Occurrences'], [[
         summary.ids.length.toLocaleString(),
         formatSize(summary.min, false),
         summary.total.toLocaleString(),
-      ]]
-    );
+      ]]);
+      return true;
+    }
 
+    await ctx.plot.engine.renderDistribution(container, ctx, {
+      numCol: NUM_COL,
+      source,
+      catSql: 'CAST(label_id AS VARCHAR)',
+      catLabel: 'Label ID',
+      yLabel: 'Label size',
+      series: buildSeries(ctx),
+      categoriesOrder: summary.ids,
+      stats,
+      showSignificance: false,
+      mini: true,
+      maxRawPoints: 0,
+    });
     return true;
-  }
-
-  await ctx.plot.engine.renderDistribution(container, ctx, {
-    numCol: NUM_COL,
-    source,
-
-    catSql: 'CAST(label_id AS VARCHAR)',
-    catLabel: 'Label ID',
-
-    yLabel: 'Label size',
-
-    series: buildSeries(ctx),
-    categoriesOrder: summary.ids,
-
-    stats,
-
-    showSignificance: false,
-
-    mini: true,
-    maxRawPoints: 0,
-  });
-
-  return true;
-},
-
-
-  // -------------------------------------------------------------------------
-  // Full widget
-  // -------------------------------------------------------------------------
+  },
 
   async render(container, ctx) {
-    // Query available label IDs.
-    const labelIds = await queryLabelIds(ctx);
-    const unit = await querySizeUnit(ctx);
+    const [labelIds, unit] = await Promise.all([queryLabelIds(ctx), querySizeUnit(ctx)]);
 
-    const {
-      controls,
-      relativeToggle,
-    } = buildControls(container);
+    const controls = buildControlsContainer(container);
+    const relativeToggle = buildToggle(controls, { leftLabel: 'Absolute size', rightLabel: 'Relative size', checked: false });
 
     const plotRoot = document.createElement('div');
-
     container.appendChild(plotRoot);
 
-    // Currently excluded label IDs.
+    // Stats are cached per display mode for the current ID selection.
     let excludedIds = [];
-
-    // Cache statistics for the current ID selection.
     const statsCache = new Map();
 
-    /**
-     * Query and render the current distribution.
-     */
     async function draw() {
       const relative = relativeToggle.checked;
-
       relativeToggle.disabled = true;
       selector.setDisabled(true);
-
       try {
-        const source = buildSource(
-          ctx,
-          relative,
-          excludedIds
-        );
-
-        if (!statsCache.has(relative)) {
-          statsCache.set(
-            relative,
-            await queryStats(ctx, source)
-          );
-        }
-
+        const source = buildSource(ctx, relative, excludedIds);
+        if (!statsCache.has(relative)) statsCache.set(relative, await queryStats(ctx, source));
         const stats = statsCache.get(relative);
 
-        // Remove previous Plotly plots.
-        for (const plot of plotRoot.querySelectorAll(
-          '.js-plotly-plot'
-        )) {
+        for (const plot of plotRoot.querySelectorAll('.js-plotly-plot')) {
           Plotly.purge(plot);
         }
-
         plotRoot.replaceChildren();
 
-        // No remaining labels.
         if (!stats.length) {
-          plotRoot.textContent = excludedIds.length
+          const message = excludedIds.length
             ? 'No labels remain after excluding the selected IDs.'
             : 'No label data available.';
-
+          plotRoot.innerHTML = `<div class="no-data">${message}</div>`;
           return;
         }
 
-        await renderDistribution(
-          plotRoot,
-          ctx,
-          source,
-          stats,
-          relative,
-          unit
-        );
-
+        await renderDistribution(plotRoot, ctx, source, stats, relative, unit);
+      } catch (error) {
+        console.error('Label size distribution per ID:', error);
+        plotRoot.innerHTML = '<div class="no-data">Could not calculate label size distribution per ID.</div>';
       } finally {
         relativeToggle.disabled = false;
         selector.setDisabled(false);
       }
     }
 
-    /**
-     * Apply a new label ID selection.
-     */
-    const selector = buildLabelIdSelector(
-      controls,
-      labelIds,
-      async selectedIds => {
-        const previousIds = excludedIds;
+    // A new ID selection invalidates the cached stats.
+    const selector = buildLabelIdSelector(controls, labelIds, selectedIds => {
+      excludedIds = selectedIds;
+      statsCache.clear();
+      return draw();
+    });
 
-        excludedIds = selectedIds;
-
-        // Invalidate cached statistics.
-        statsCache.clear();
-
-        try {
-          await draw();
-
-        } catch (error) {
-          // Restore the previous selection on failure.
-          excludedIds = previousIds;
-          statsCache.clear();
-
-          try {
-            await draw();
-          } catch {
-            plotRoot.textContent =
-              'Could not calculate label size distribution per ID.';
-          }
-
-          throw error;
-        }
-      }
-    );
-
-    /**
-     * Handle changes to the display mode.
-     */
-    async function redraw() {
-      try {
-        await draw();
-
-      } catch (error) {
-        console.error(
-          'Label size distribution per ID:',
-          error
-        );
-
-        plotRoot.textContent =
-          'Could not calculate label size distribution per ID.';
-      }
-    }
-
-    relativeToggle.addEventListener('change', redraw);
-
-    // Initial rendering with all label IDs included.
-    await redraw();
+    relativeToggle.addEventListener('change', draw);
+    await draw();
   },
 };
