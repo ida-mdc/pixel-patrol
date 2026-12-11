@@ -33,14 +33,19 @@ class LabelMetricNames(StrEnum):
 # Aggregation helpers
 # ---------------------------------------------------------------------------
 
+# TODO: decide whether to support memory chunks. The current metrics could be merged by
+#  summing label_areas per label ID across chunks, but potential future spatial metrics 
+# (e.g. connected components, perimeter, adjacency) depend on chunk borders and cannot 
+# be merged that way.
 def _single_chunk_agg(spec: RasterMetricSpec, rows: list) -> Any:
     """Return the metric value for a single chunk."""
     if not rows:
         return None
 
     if len(rows) != 1:
-        raise NotImplementedError(
-            "Aggregation across multiple label chunks is not supported yet."
+        raise ValueError(
+            "Label masks split into memory chunks are not supported. Raise --mb-per-worker "
+            "(and lower --max-workers if RAM is limited) so each mask fits into one chunk."
         )
 
     return rows[0].get(spec.name)

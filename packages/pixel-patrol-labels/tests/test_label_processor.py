@@ -294,10 +294,7 @@ def test_multiple_chunks_aggregation_not_supported(proc):
     for name in proc.OUTPUT_SCHEMA:
         fn = proc.get_aggregation(name)
 
-        with pytest.raises(
-            NotImplementedError,
-            match="Aggregation across multiple label chunks is not supported yet",
-        ):
+        with pytest.raises(ValueError, match="--mb-per-worker"):
             fn([row, row], ())
 
 
