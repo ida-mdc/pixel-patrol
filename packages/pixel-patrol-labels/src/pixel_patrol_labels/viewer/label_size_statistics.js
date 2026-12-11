@@ -82,7 +82,7 @@ function formatSize(value) {
   return Number(value).toLocaleString(undefined, { maximumFractionDigits: 4 });
 }
 
-async function renderStatistics(container, ctx, excludedIds = []) {
+async function renderStatistics(container, ctx, unit, excludedIds = []) {
   const metrics = availableMetrics(ctx.schema);
   if (!metrics.length) {
     container.innerHTML = '<div class="no-data">No label statistics available.</div>';
@@ -90,7 +90,6 @@ async function renderStatistics(container, ctx, excludedIds = []) {
   }
 
   const { flexGrid, dataAvailabilityWarning, groupingLabel, engine } = ctx.plot;
-  const unit = await querySizeUnit(ctx);
   const source = buildSource(ctx, metrics, excludedIds);
   const rows = await queryStats(ctx, metrics, source);
 
@@ -258,6 +257,7 @@ export default {
   async render(container, ctx) {
     try {
       const labelIds = await queryLabelIds(ctx);
+      const unit = await querySizeUnit(ctx);
 
       const controlsRoot = document.createElement('div');
       const plotRoot = document.createElement('div');
@@ -270,7 +270,7 @@ export default {
         plotRoot.replaceChildren();
 
         try {
-          await renderStatistics(plotRoot, ctx, excludedIds);
+          await renderStatistics(plotRoot, ctx, unit, excludedIds);
         } catch (error) {
           console.error('Label size statistics:', error);
           plotRoot.innerHTML = LOAD_ERROR_HTML;
