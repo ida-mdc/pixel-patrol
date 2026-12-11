@@ -8,9 +8,7 @@ import numpy as np
 from pixel_patrol_base.core.contracts import ChunkKind
 from pixel_patrol_base.core.record import Record
 from pixel_patrol_base.core.specs import RecordSpec
-from pixel_patrol_base.plugins.processors.raster_processor import (
-    RasterMetricSpec,
-)
+from pixel_patrol_base.plugins.processors.raster_processor import RasterMetricSpec
 
 
 class LabelMetricNames(StrEnum):
@@ -113,79 +111,33 @@ class LabelProcessor:
     OUTPUT      = "features"
 
     METRICS: Tuple[RasterMetricSpec, ...] = (
-        RasterMetricSpec(
-            name=LabelMetricNames.LABEL_COUNT,
-            data_type=np.uint64,
-            aggregate_rows=_single_chunk_agg,
-            description="Number of distinct label IDs.",
-        ),
-        RasterMetricSpec(
-            name=LabelMetricNames.LABEL_IDS,
-            data_type=np.ndarray,
-            aggregate_rows=_single_chunk_agg,
-            description="Sorted unique label IDs.",
-        ),
-        RasterMetricSpec(
-            name=LabelMetricNames.LABEL_AREAS,
-            data_type=np.ndarray,
-            aggregate_rows=_single_chunk_agg,
-            description="Number of pixels or voxels per label ID.",
-        ),
-        RasterMetricSpec(
-            name=LabelMetricNames.LABEL_MIN_SIZE,
-            data_type=np.uint64,
-            aggregate_rows=_single_chunk_agg,
-            description="Size of the smallest label.",
-        ),
-        RasterMetricSpec(
-            name=LabelMetricNames.LABEL_MIN_SIZE_ID,
-            data_type=np.int64,
-            aggregate_rows=_single_chunk_agg,
-            description="ID of the smallest label.",
-        ),
-        RasterMetricSpec(
-            name=LabelMetricNames.LABEL_MAX_SIZE,
-            data_type=np.uint64,
-            aggregate_rows=_single_chunk_agg,
-            description="Size of the largest label.",
-        ),
-        RasterMetricSpec(
-            name=LabelMetricNames.LABEL_MAX_SIZE_ID,
-            data_type=np.int64,
-            aggregate_rows=_single_chunk_agg,
-            description="ID of the largest label.",
-        ),
-        RasterMetricSpec(
-            name=LabelMetricNames.LABEL_MEAN_SIZE,
-            data_type=np.float64,
-            aggregate_rows=_single_chunk_agg,
-            description="Mean label size in pixels or voxels.",
-        ),
-        RasterMetricSpec(
-            name=LabelMetricNames.LABEL_MEDIAN_SIZE,
-            data_type=np.float64,
-            aggregate_rows=_single_chunk_agg,
-            description="Median label size in pixels or voxels.",
-        ),
-        RasterMetricSpec(
-            name=LabelMetricNames.LABEL_SIZE_STD,
-            data_type=np.float64,
-            aggregate_rows=_single_chunk_agg,
-            description="Population standard deviation of label sizes in pixels or voxels.",
-        ),
+        RasterMetricSpec(name=LabelMetricNames.LABEL_COUNT,       data_type=np.uint64,  aggregate_rows=_single_chunk_agg,
+                         description="Number of distinct label IDs."),
+        RasterMetricSpec(name=LabelMetricNames.LABEL_IDS,         data_type=np.ndarray, aggregate_rows=_single_chunk_agg,
+                         description="Sorted unique label IDs."),
+        RasterMetricSpec(name=LabelMetricNames.LABEL_AREAS,       data_type=np.ndarray, aggregate_rows=_single_chunk_agg,
+                         description="Number of pixels or voxels per label ID."),
+        RasterMetricSpec(name=LabelMetricNames.LABEL_MIN_SIZE,    data_type=np.uint64,  aggregate_rows=_single_chunk_agg,
+                         description="Size of the smallest label."),
+        RasterMetricSpec(name=LabelMetricNames.LABEL_MIN_SIZE_ID, data_type=np.int64,   aggregate_rows=_single_chunk_agg,
+                         description="ID of the smallest label."),
+        RasterMetricSpec(name=LabelMetricNames.LABEL_MAX_SIZE,    data_type=np.uint64,  aggregate_rows=_single_chunk_agg,
+                         description="Size of the largest label."),
+        RasterMetricSpec(name=LabelMetricNames.LABEL_MAX_SIZE_ID, data_type=np.int64,   aggregate_rows=_single_chunk_agg,
+                         description="ID of the largest label."),
+        RasterMetricSpec(name=LabelMetricNames.LABEL_MEAN_SIZE,   data_type=np.float64, aggregate_rows=_single_chunk_agg,
+                         description="Mean label size in pixels or voxels."),
+        RasterMetricSpec(name=LabelMetricNames.LABEL_MEDIAN_SIZE, data_type=np.float64, aggregate_rows=_single_chunk_agg,
+                         description="Median label size in pixels or voxels."),
+        RasterMetricSpec(name=LabelMetricNames.LABEL_SIZE_STD,    data_type=np.float64, aggregate_rows=_single_chunk_agg,
+                         description="Population standard deviation of label sizes in pixels or voxels."),
     )
 
     OUTPUT_SCHEMA = {m.name: m.data_type for m in METRICS}
-    OUTPUT_SCHEMA_DESCRIPTIONS = {
-        m.name: m.description for m in METRICS
-    }
+    OUTPUT_SCHEMA_DESCRIPTIONS = {m.name: m.description for m in METRICS}
 
     def run_chunk(self, record: Record) -> Dict:
-        chunk = (
-            record.data.compute()
-            if hasattr(record.data, "compute")
-            else np.asarray(record.data)
-        )
+        chunk = record.data.compute() if hasattr(record.data, "compute") else np.asarray(record.data)
 
         if "S" in record.dim_order:
             chunk = encode_rgb_colors_as_hex_color_ids(chunk, record.dim_order.index("S"))
