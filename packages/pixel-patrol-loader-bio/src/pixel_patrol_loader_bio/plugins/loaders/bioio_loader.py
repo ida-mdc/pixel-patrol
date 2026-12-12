@@ -25,6 +25,25 @@ from pixel_patrol_loader_bio.plugins.loaders._utils import is_zarr_store
 logger = logging.getLogger(__name__)
 
 
+# These readers convert the file's pixel sizes to micrometres (bioio_tifffile returns 1.0 when the file has no resolution).
+_MICROMETRE_READERS = {"bioio_czi", "bioio_lif", "bioio_tifffile"}
+
+
+def _spatial_unit(reader: Any) -> Optional[str]:
+    """The unit of the pixel sizes: the reader's own, else the OME-XML's, else micrometres for the readers that convert to them."""
+    for axis in ("X", "Y", "Z"):
+        unit = getattr(reader.dimension_properties, axis).unit
+        if unit is not None:
+            return f"{unit:~}"
+    if isinstance(reader, bioio_ome_tiff.Reader):       # the values are as written; the unit is in the OME-XML
+        unit = reader.metadata.images[reader.current_scene_index].pixels.physical_size_x_unit
+        return unit.value if unit is not None else None
+    if type(reader).__module__.split(".")[0] in _MICROMETRE_READERS:
+        sizes = reader.physical_pixel_sizes
+        return "µm" if any(v not in (None, 1.0) for v in (sizes.X, sizes.Y, sizes.Z)) else None
+    return None
+
+
 def _extract_metadata(img: Any, data: Any) -> Dict[str, Any]:
     """
     Extract metadata from a bioio reader into a flat dict; dims and shape come from its xarray `data`.
@@ -48,6 +67,9 @@ def _extract_metadata(img: Any, data: Any) -> Dict[str, Any]:
             val = getattr(img.physical_pixel_sizes, ax, None)
             if val is not None:
                 metadata[f"pixel_size_{ax}"] = val
+        unit = _spatial_unit(img)
+        if unit and any(f"pixel_size_{ax}" in metadata for ax in ("X", "Y", "Z")):
+            metadata["pixel_size_unit"] = unit
 
     if hasattr(img, "channel_names"):
         # Readers without channel names get the id BioImage would give them.
