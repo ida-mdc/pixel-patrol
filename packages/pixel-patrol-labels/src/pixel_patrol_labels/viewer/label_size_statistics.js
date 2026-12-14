@@ -101,8 +101,8 @@ async function renderStatistics(container, ctx, unit, excludedIds = []) {
     else statsByGroup.set(String(r.__group__), r);
   }
 
-  const totalRecords = Number(totalRow?.__row_count__ ?? 0);
-  if (!totalRecords) {
+  const totalMasks = Number(totalRow?.__row_count__ ?? 0);
+  if (!totalMasks) {
     container.innerHTML = '<div class="no-data">No rows match the current filter.</div>';
     return;
   }
@@ -110,9 +110,9 @@ async function renderStatistics(container, ctx, unit, excludedIds = []) {
   const groups = ctx.groups.filter(g => statsByGroup.has(String(g)));
 
   const counts = metrics.map(({ col, label }) => ({ label, present: Number(totalRow[`${col}__n`] ?? 0) }));
-  dataAvailabilityWarning(container, counts, totalRecords, { unit: 'records' });
+  dataAvailabilityWarning(container, counts, totalMasks, { unit: 'masks' });
 
-  // Split into metrics that vary across records and metrics with a single value.
+  // Split into metrics that vary across masks and metrics with a single value.
   const toPlot = [], noVariance = [];
   for (const metric of metrics) {
     const total = Number(totalRow[`${metric.col}__n`]);
@@ -141,7 +141,7 @@ async function renderStatistics(container, ctx, unit, excludedIds = []) {
         catSql: ctx.sql.groupCol(),
         catLabel: groupingLabel(''),
         yLabel: `Size (${unit})`,
-        title: `${label}<br><sup>one point per record; n=${total.toLocaleString()}</sup>`,
+        title: `${label}<br><sup>one point per mask; n=${total.toLocaleString()}</sup>`,
         showSignificance,
         maxRawPoints: engine.CONSTANTS.MAX_VIOLIN_POINTS,
         series: { isCategory: true },

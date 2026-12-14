@@ -12,7 +12,7 @@ import {
 
 const NUM_COL = 'label_size';
 
-// One row per label occurrence; relative sizes are fractions of the original mask size.
+// One row per label; relative sizes are fractions of the original mask size.
 function buildSource(ctx, relative = false, excludedIds = []) {
   const { andWhere, groupExpr } = ctx.sql;
   const sizeExpr = relative ? 'label_area::DOUBLE / NULLIF(mask_size, 0)' : 'label_area';
@@ -54,7 +54,7 @@ async function queryStats(ctx, source) {
   `);
 }
 
-// Total occurrences, global min/max size and sorted label IDs.
+// Total number of labels, global min/max size and sorted label IDs.
 function getSummary(stats) {
   let total = 0, min = Infinity, max = -Infinity;
   const ids = new Set();
@@ -96,7 +96,7 @@ function renderInvariantTable(container, ctx, stats, relative, unit) {
   const grouped = ctx.groups.length > 1;
   ctx.plot.invariantTable(container, {
     title: 'Label sizes with no variance',
-    headers: ['Label ID', ...(grouped ? ['Group'] : []), sizeLabel(relative, unit), 'Occurrences'],
+    headers: ['Label ID', ...(grouped ? ['Group'] : []), sizeLabel(relative, unit), 'Masks'],
     rows: [...stats]
       .sort((a, b) => compareLabelIds(a.__cat__, b.__cat__))
       .map(r => [
@@ -152,7 +152,7 @@ export default {
 
   info: [
     'Shows the **size distribution of each label ID** across masks, colored by group.',
-    'Disconnected regions with the same ID in a mask count as one label. ' +
+    'Disconnected components with the same ID in a mask count as one label. ' +
     'Only masks containing the ID are included; missing IDs do not count as size zero.',
     '',
     '- **Absolute / Relative size** – pixels or voxels, or percentage of the whole mask. ' +
@@ -168,15 +168,15 @@ export default {
 
   async overviewMessage(ctx) {
     const [row] = await ctx.queryRows(`
-      SELECT COUNT(DISTINCT label_id) AS label_count, COUNT(*) AS occurrence_count
+      SELECT COUNT(DISTINCT label_id) AS label_count, COUNT(*) AS label_total
       FROM ${buildSource(ctx).table}
     `);
     const labelCount = Number(row?.label_count ?? 0);
-    const occurrenceCount = Number(row?.occurrence_count ?? 0);
-    if (!occurrenceCount) return 'No label data available.';
+    const labelTotal = Number(row?.label_total ?? 0);
+    if (!labelTotal) return 'No label data available.';
 
     return `<strong>${labelCount.toLocaleString()}</strong> distinct label IDs across ` +
-      `<strong>${occurrenceCount.toLocaleString()}</strong> label occurrences.`;
+      `<strong>${labelTotal.toLocaleString()}</strong> labels.`;
   },
 
   async overviewPlot(container, ctx) {
@@ -186,7 +186,7 @@ export default {
     if (!summary.total) return false;
 
     if (summary.min === summary.max) {
-      ctx.plot.tilePreviewTable(container, ['Label IDs', 'Label size', 'Occurrences'], [[
+      ctx.plot.tilePreviewTable(container, ['Label IDs', 'Label size', 'Labels'], [[
         summary.ids.length.toLocaleString(),
         formatSize(summary.min, false),
         summary.total.toLocaleString(),

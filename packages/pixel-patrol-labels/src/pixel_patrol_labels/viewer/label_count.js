@@ -15,7 +15,7 @@ async function queryLabelCounts(ctx, excludedIds = []) {
   `);
 }
 
-// Min/max label count and total number of records from the aggregated frequencies.
+// Min/max label count and total number of masks from the aggregated frequencies.
 function getStats(rows) {
   let min = Infinity, max = -Infinity, total = 0;
   for (const r of rows) {
@@ -27,7 +27,7 @@ function getStats(rows) {
   return { min, max, total };
 }
 
-// One bar trace per group; groups without any records are dropped.
+// One bar trace per group; groups without any masks are dropped.
 function buildTraces(ctx, rows) {
   const counts = new Set();
   const frequencies = new Map();
@@ -43,7 +43,7 @@ function buildTraces(ctx, rows) {
 
   return traces.flatMap(trace => trace.y.some(value => value > 0) ? [{
     ...trace,
-    hovertemplate: 'Distinct label IDs: %{x:d}<br>Number of records: %{y:d}<extra>%{fullData.name}</extra>',
+    hovertemplate: 'Distinct label IDs: %{x:d}<br>Number of masks: %{y:d}<extra>%{fullData.name}</extra>',
   }] : []);
 }
 
@@ -78,8 +78,8 @@ function keepIntegerTicksOnZoom(plot) {
 
 function invariantHeaders(ctx) {
   return ctx.groups.length > 1
-    ? ['Group', 'Distinct label IDs', 'Records']
-    : ['Distinct label IDs', 'Records'];
+    ? ['Group', 'Distinct label IDs', 'Masks']
+    : ['Distinct label IDs', 'Masks'];
 }
 
 // Table rows for an invariant label count: one row overall, or one row per group.
@@ -99,14 +99,14 @@ function buildLayout(ctx, mini = false) {
   return {
     barmode: 'group',
     xaxis: integerAxis(mini ? 'Label count' : 'Number of distinct label IDs'),
-    yaxis: { ...integerAxis(mini ? '' : 'Number of records'), rangemode: 'tozero', showticklabels: !mini },
+    yaxis: { ...integerAxis(mini ? '' : 'Number of masks'), rangemode: 'tozero', showticklabels: !mini },
     showlegend: legend,
     ...(legend ? { legend: ctx.plot.plotlyLegendConfig } : {}),
     ...(mini ? {} : { title: { text: 'Label Count Distribution' }, height: 420 }),
   };
 }
 
-// Grouped bar chart of label counts, or a table when every record has the same count.
+// Grouped bar chart of label counts, or a table when every mask has the same count.
 function renderDistribution(container, ctx, rows) {
   if (!rows.length) {
     container.innerHTML = '<div class="no-data">No label data available.</div>';
@@ -153,11 +153,11 @@ export default {
 
     const stats = getStats(rows);
     if (stats.min === stats.max) {
-      return `All <strong>${stats.total.toLocaleString()}</strong> records with label data contain exactly ` +
+      return `All <strong>${stats.total.toLocaleString()}</strong> masks contain exactly ` +
         `<strong>${stats.min.toLocaleString()}</strong> distinct label IDs.`;
     }
     return `Label counts range from <strong>${stats.min.toLocaleString()}</strong> to ` +
-      `<strong>${stats.max.toLocaleString()}</strong> across ${stats.total.toLocaleString()} records with label data.`;
+      `<strong>${stats.max.toLocaleString()}</strong> across ${stats.total.toLocaleString()} masks.`;
   },
 
   async overviewPlot(container, ctx) {

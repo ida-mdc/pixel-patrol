@@ -17,7 +17,7 @@ function labelCondition(excludedIds) {
     : '"label_areas" IS NOT NULL';
 }
 
-// Global min/max label size and number of label occurrences, without unnesting the lists.
+// Global min/max label size and number of labels, without unnesting the lists.
 async function querySizeStats(ctx, excludedIds = []) {
   const [row] = await ctx.queryRows(`
     WITH masks AS (
@@ -97,7 +97,7 @@ function buildTraces(ctx, histogram, logarithmic) {
       name: ctx.groupLabel(g), x, y, customdata,
       line: { color: ctx.color.group(g), width: 1.5, shape: 'linear' },
       hovertemplate: 'Size range: %{customdata[0]:.4g} – %{customdata[1]:.4g}<br>' +
-        'Label occurrences: %{y:d}<extra>%{fullData.name}</extra>',
+        'Labels: %{y:d}<extra>%{fullData.name}</extra>',
     }];
   });
 }
@@ -113,7 +113,7 @@ function buildLayout(ctx, logarithmic, { mini = false, unit } = {}) {
       tickformat: '~s',
       ...ticks,
     },
-    yaxis: { title: mini ? '' : 'Number of label occurrences', rangemode: 'tozero', tickformat: 'd', showticklabels: !mini },
+    yaxis: { title: mini ? '' : 'Number of labels', rangemode: 'tozero', tickformat: 'd', showticklabels: !mini },
     showlegend: legend,
     ...(legend ? { legend: ctx.plot.plotlyLegendConfig } : {}),
     ...(mini ? {} : { title: { text: 'Global Label Size Distribution' }, height: 420 }),
@@ -158,7 +158,7 @@ export default {
 
   info: [
     'Shows the pooled **label size distribution**: one value per label ID per mask. ' +
-    'Disconnected regions with the same ID in a mask count as one label.',
+    'Disconnected components with the same ID in a mask count as one label.',
     '',
     '- **Linear / Logarithmic bins** – equally or logarithmically spaced size intervals; the bin count is adjustable.',
     '- **Exclude label IDs** – removes the selected IDs from the distribution.',
@@ -175,10 +175,10 @@ export default {
     if (!stats.total) return 'No label data available.';
 
     if (stats.min === stats.max) {
-      return `All <strong>${stats.total.toLocaleString()}</strong> label occurrences have a size of ` +
+      return `All <strong>${stats.total.toLocaleString()}</strong> labels have a size of ` +
         `<strong>${stats.min.toLocaleString()}</strong> ${unit}.`;
     }
-    return `<strong>${stats.total.toLocaleString()}</strong> label occurrences with sizes ranging from ` +
+    return `<strong>${stats.total.toLocaleString()}</strong> labels with sizes ranging from ` +
       `<strong>${stats.min.toLocaleString()}</strong> to <strong>${stats.max.toLocaleString()}</strong> ${unit}.`;
   },
 
@@ -187,7 +187,7 @@ export default {
     if (!stats.total) return false;
 
     if (stats.min === stats.max) {
-      ctx.plot.tilePreviewTable(container, ['Label size', 'Label occurrences'], invariantRows(stats));
+      ctx.plot.tilePreviewTable(container, ['Label size', 'Labels'], invariantRows(stats));
       return true;
     }
 
@@ -235,7 +235,7 @@ export default {
         if (stats.min === stats.max) {
           ctx.plot.invariantTable(plotRoot, {
             title: 'Label sizes with no variance',
-            headers: [`Label size (${unit})`, 'Number of label occurrences'],
+            headers: [`Label size (${unit})`, 'Number of labels'],
             rows: invariantRows(stats),
           });
           return;
