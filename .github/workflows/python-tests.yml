@@ -12,7 +12,7 @@ on:
 permissions:
   contents: read
 
-# Cancel stale PR runs on new pushes so they don't clog the macOS runner queue;
+# Cancel stale PR runs on new pushes to avoid wasting runner capacity;
 # never cancel pushes to main.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -53,8 +53,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # If on main (push) OR PR targeting main -> test on 3 OSes, else only ubuntu
-        os: ${{ fromJson( (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main')) && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest"]' ) }}
+        # If on main (push) OR PR targeting main -> test on Ubuntu + Windows, else only Ubuntu.
+        # TODO: Re-add "macos-latest" once GitHub's hosted macOS runners run smoothly
+        # without frequent capacity/queue timeouts.
+        os: ${{ fromJson( (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main')) && '["ubuntu-latest","windows-latest"]' || '["ubuntu-latest"]' ) }}
         python-version: ['3.12']
         include:
           - os: ubuntu-latest
