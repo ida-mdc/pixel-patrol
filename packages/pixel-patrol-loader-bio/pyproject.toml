@@ -1,6 +1,6 @@
 [project]
 name = "pixel-patrol-loader-bio"
-version = "1.0.2"
+version = "1.0.3"
 description = "PixelPatrol add-on package for loading images with bioio, zarr and HDF5"
 readme = "README.md"
 license = "MIT"
@@ -20,7 +20,7 @@ dependencies = [
     "bioio-lif==1.4.2",
     "bioio-nd2==3.0.0",
     "bioio-czi==3.0.0",
-    "pixel-patrol-base==1.0.2",
+    "pixel-patrol-base==1.0.3",
     "zarr==3.1.6",
     "h5py==3.16.0",
     "tifffile==2025.9.9",
