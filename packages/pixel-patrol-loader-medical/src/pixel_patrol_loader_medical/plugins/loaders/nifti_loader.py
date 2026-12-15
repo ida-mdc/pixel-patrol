@@ -76,6 +76,9 @@ def _extract_meta(img: Any, dim_order: str) -> Dict[str, Any]:
                 val = float(zooms[i])
                 if val > 0:
                     meta[f"pixel_size_{ax}"] = val
+        spatial_unit = img.header.get_xyzt_units()[0]
+        if spatial_unit != "unknown" and any(f"pixel_size_{ax}" in meta for ax in "XYZ"):
+            meta["pixel_size_unit"] = spatial_unit
     except Exception:
         pass
     try:

@@ -114,8 +114,8 @@ def _channel_names(ds: pydicom.Dataset, n_samples: int) -> List[str] | None:
     return None
 
 
-def _pixel_sizes(ds: pydicom.Dataset) -> Dict[str, float]:
-    out: Dict[str, float] = {}
+def _pixel_sizes(ds: pydicom.Dataset) -> Dict[str, Any]:
+    out: Dict[str, Any] = {}
     ps = getattr(ds, "PixelSpacing", None)
     if ps is not None and len(ps) >= 2:
         out["pixel_size_Y"] = float(ps[0])
@@ -126,6 +126,8 @@ def _pixel_sizes(ds: pydicom.Dataset) -> Dict[str, float]:
             out["pixel_size_Z"] = float(st)
         except (ValueError, TypeError):
             pass
+    if out:
+        out["pixel_size_unit"] = "mm"       # PixelSpacing and SliceThickness are defined in millimetres
     return out
 
 

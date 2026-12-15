@@ -36,13 +36,14 @@ _RASTER_IMAGE_LOADER_COLUMNS: List[Tuple[str, Any, str, bool]] = [
     ("dtype",         str,      "Pixel data type of the source image (e.g. 'uint8', 'float32').", True),
     ("dim_names",     list,     "Human-readable names of the image axes.",                        False),
     ("channel_names", list,     "Names of the image channels, if available.",                     False),
+    ("pixel_size_unit", str,   "Unit of the spatial pixel_size_* values (e.g. 'µm', 'mm'), where the file states one.", False),
     ("child_id",      str,      "Identifier of a sub-image within a container file (null for single-image files).", False),
 ]
 
 # (regex, dtype, description) - per-axis columns loader-provided; pixel_size_* only.
 # size_* is pipeline-computed from shape and lives in schema_catalog.py.
 _RASTER_IMAGE_LOADER_PATTERNS: List[Tuple[str, Any, str]] = [
-    (r"^pixel_size_[A-Za-z]$", float, "Physical pixel size along the given axis, in the image's spatial unit."),
+    (r"^pixel_size_[A-Za-z]$", float, "Physical pixel size along the given axis, in the unit given by pixel_size_unit, which not every file states."),
 ]
 
 RASTER_IMAGE_LOADER_SCHEMA: Dict[str, Any] = {name: dtype for name, dtype, _, _ in _RASTER_IMAGE_LOADER_COLUMNS}

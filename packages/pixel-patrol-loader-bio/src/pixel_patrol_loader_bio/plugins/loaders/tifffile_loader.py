@@ -75,8 +75,8 @@ def _channel_names(tf: tifffile.TiffFile, series: tifffile.TiffPageSeries, axes_
     return [f"Channel_{i}" for i in range(int(n_c))]
 
 
-def _physical_pixel_sizes(tf: tifffile.TiffFile, axes_u: str) -> Dict[str, float]:
-    out: Dict[str, float] = {}
+def _physical_pixel_sizes(tf: tifffile.TiffFile, axes_u: str) -> Dict[str, Any]:
+    out: Dict[str, Any] = {}
     xml = _page0_description(tf)
     if not isinstance(xml, str):
         return out
@@ -89,6 +89,9 @@ def _physical_pixel_sizes(tf: tifffile.TiffFile, axes_u: str) -> Dict[str, float
                 out[f"pixel_size_{letter}"] = float(m.group(1))
             except ValueError:
                 continue
+    unit = next((m.group(1) for letter in "XYZ" if (m := re.search(rf'PhysicalSize{letter}Unit="([^"]*)"', xml))), None)
+    if any(k in out for k in ("pixel_size_X", "pixel_size_Y", "pixel_size_Z")):
+        out["pixel_size_unit"] = unit or "µm"     # OME-XML's default when the attribute is absent
     return out
 
 

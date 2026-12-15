@@ -43,6 +43,20 @@ def test_load_tif_cyx(tmp_path: Path, loader):
     assert rec.meta["size_C"] == 3
 
 
+def test_ome_tiff_pixel_size_unit(tmp_path: Path, loader):
+    path = tmp_path / "sized.ome.tif"
+    tifffile.imwrite(path, np.zeros((8, 8), dtype=np.uint16), ome=True,
+                     metadata={"axes": "YX", "PhysicalSizeX": 50.0, "PhysicalSizeXUnit": "nm", "PhysicalSizeY": 50.0, "PhysicalSizeYUnit": "nm"})
+    meta = loader.load(path).meta
+    assert meta["pixel_size_X"] == pytest.approx(50.0)
+    assert meta["pixel_size_unit"] == "nm"
+
+
+def test_a_tiff_without_pixel_size_has_no_unit(tmp_path: Path, loader):
+    tifffile.imwrite(tmp_path / "plain.tif", np.zeros((8, 8), dtype=np.uint16))
+    assert "pixel_size_unit" not in loader.load(tmp_path / "plain.tif").meta
+
+
 def test_read_header(tmp_path: Path, loader):
     arr = np.zeros((2, 8, 8), dtype=np.uint16)
     tifffile.imwrite(tmp_path / "cyx.tif", arr, imagej=True, metadata={"axes": "CYX"})

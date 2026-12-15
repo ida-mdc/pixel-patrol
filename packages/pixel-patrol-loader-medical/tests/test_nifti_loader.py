@@ -87,6 +87,21 @@ def test_pixel_sizes(tmp_path, loader):
     assert rec.meta["pixel_size_Z"] == pytest.approx(3.0)
 
 
+def test_pixel_size_unit_is_the_headers_spatial_unit(tmp_path, loader):
+    path = tmp_path / "sized.nii"
+    arr = np.zeros((5, 6, 7), dtype=np.float32)
+    img = nib.Nifti1Image(arr, np.eye(4))
+    img.header.set_zooms((1.5, 1.5, 3.0))
+    img.header.set_xyzt_units("micron")
+    nib.save(img, str(path))
+    assert loader.load(path).meta["pixel_size_unit"] == "micron"
+
+
+def test_no_pixel_size_unit_when_the_header_has_none(tmp_path, loader):
+    path = _write_nifti(tmp_path / "plain.nii", np.zeros((5, 6, 7), dtype=np.float32), zooms=(1.5, 1.5, 3.0))
+    assert "pixel_size_unit" not in loader.load(path).meta
+
+
 def test_pixel_sizes_4d_with_tr(tmp_path, loader):
     arr = np.zeros((64, 64, 30, 10), dtype=np.float32)
     path = tmp_path / "func.nii"

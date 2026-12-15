@@ -37,6 +37,21 @@ def test_load_cyx_imagej_roundtrip(tmp_path: Path, loader):
     np.testing.assert_array_almost_equal(im, rec.data.compute())
 
 
+def test_ome_tiff_pixel_size_unit(tmp_path: Path, loader):
+    path = tmp_path / "sized.ome.tif"
+    tifffile.imwrite(path, np.zeros((8, 8), dtype=np.uint16), ome=True,
+                     metadata={"axes": "YX", "PhysicalSizeX": 50.0, "PhysicalSizeXUnit": "nm", "PhysicalSizeY": 50.0, "PhysicalSizeYUnit": "nm"})
+    meta = loader.load(path).meta
+    assert meta["pixel_size_X"] == pytest.approx(50.0)
+    assert meta["pixel_size_unit"] == "nm"
+
+
+def test_no_pixel_size_unit_without_pixel_size(tmp_path: Path, loader):
+    path = tmp_path / "plain.tif"
+    tifffile.imwrite(path, np.zeros((8, 8), dtype=np.uint16))
+    assert "pixel_size_unit" not in loader.load(path).meta
+
+
 def test_read_header(tmp_path: Path, loader):
     path = tmp_path / "cyx.tif"
     im = np.zeros((3, 24, 32), dtype=np.uint16)
