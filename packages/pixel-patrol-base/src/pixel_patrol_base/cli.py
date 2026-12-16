@@ -82,7 +82,13 @@ def process(base_directory: Path, output: Path, loader: str | None, paths: tuple
 
     _process_kwargs = dict(
         selected_file_extensions=selected_extensions,
-        record_kind="label" if labels else "intensity", # temporary: open to discuss; otherwise: else None
+        # TODO(record-kind): The CLI currently decides the record kind
+        #  ("label" with --labels, otherwise "intensity") instead of the loader.
+        #  This only works because all built-in loaders return "intensity".
+        # Open: what should the default be without --labels? Keep "intensity",
+        #  or None so the loader decides? (None means incompatible processors
+        #  can't be filtered before the pipeline starts.)
+        record_kind="label" if labels else "intensity",
         processors_included=set(processors_include) if processors_include else None,
         processors_excluded=set(processors_exclude) if processors_exclude else None,
         mb_per_worker=mb_per_worker,

@@ -110,6 +110,8 @@ async function renderStatistics(container, ctx, unit, excludedIds = []) {
   const groups = ctx.groups.filter(g => statsByGroup.has(String(g)));
 
   const counts = metrics.map(({ col, label }) => ({ label, present: Number(totalRow[`${col}__n`] ?? 0) }));
+  // TODO: masks that contain only excluded IDs have no metrics and trigger the red
+  //  "not all records" warning from base. Consider adding more info.
   dataAvailabilityWarning(container, counts, totalMasks, { unit: 'masks' });
 
   // Split into metrics that vary across masks and metrics with a single value.

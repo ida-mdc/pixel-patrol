@@ -1,5 +1,8 @@
 import { sortLabelIds, buildControlsContainer, buildToggle, querySizeUnit } from './shared.js';
 
+// TODO: one trace per label ID freezes the page for many IDs (e.g. 62k in SUIM).
+//  Planned: show the top 50 IDs by total area and combine the rest into "Other";
+//  later make "Other" expandable.
 // Total area per (group, label ID) across the selected masks.
 async function queryLabelAreas(ctx) {
   const { andWhere, groupExpr } = ctx.sql;
@@ -39,6 +42,8 @@ function prepareData(ctx, rows) {
     groupLabels: groups.map(g => ctx.groupLabel(g)),
     totals,
     areas,
+    // TODO: fixed palettes cycle through their colors, so different IDs share a color
+    //  when there are more IDs than palette colors.
     colors: ctx.color.getColors(ctx.state.palette, labelIds.length),
   };
 }

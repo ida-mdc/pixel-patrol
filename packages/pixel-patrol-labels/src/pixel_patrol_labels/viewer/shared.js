@@ -36,6 +36,9 @@ export async function queryLabelIds(ctx) {
 }
 
 // SQL list of validated IDs; HUGEINT covers both signed int64 and unsigned uint64 IDs.
+// TODO: long lists are slow because list_contains scans the list per label
+//  (SUIM, 62k IDs excluded: ~115 s in native DuckDB). Ideas: filter by the shorter
+//  list (excluded or remaining IDs), or join against an ID table instead.
 function excludedIdsSql(excludedIds) {
   return `[${normalizeLabelIds(excludedIds).map(id => `'${id}'::HUGEINT`).join(', ')}]`;
 }
