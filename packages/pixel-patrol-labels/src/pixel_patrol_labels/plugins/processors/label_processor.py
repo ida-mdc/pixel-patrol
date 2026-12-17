@@ -54,6 +54,8 @@ def _single_chunk_agg(spec: RasterMetricSpec, rows: list) -> Any:
 # ---------------------------------------------------------------------------
 
 # TODO: support RGBA, non-uint8 RGB and RGB stored on channel axis C.
+# TODO: the viewer currently shows these IDs as decimal values (e.g. 12632192 for
+#  #C0C080); hex or a color swatch would be easier to read.
 def encode_rgb_colors_as_hex_color_ids(arr: np.ndarray, sample_axis: int) -> np.ndarray:
     """Encode each RGB color as the integer value of its hex code, e.g. #400080 -> 0x400080."""
     if arr.shape[sample_axis] != 3:

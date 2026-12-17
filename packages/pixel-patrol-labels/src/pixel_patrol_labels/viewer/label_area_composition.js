@@ -1,34 +1,58 @@
 import { sortLabelIds, buildControlsContainer, buildToggle, querySizeUnit } from './shared.js';
 
-// TODO: one trace per label ID freezes the page for many IDs (e.g. 62k in SUIM).
-//  Planned: show the top 50 IDs by total area and combine the rest into "Other";
-//  later make "Other" expandable.
-// Total area per (group, label ID) across the selected masks.
+// Above this many label IDs, the IDs with the smallest total area are combined into "Other".
+const MAX_LABEL_IDS = 50;
+const OTHER_ID = 'other';
+const OTHER_COLOR = '#b0b0b0';
+
+// TODO: make "Other" expandable (e.g. show the next 50 IDs on click).
+// Total area per (group, label ID) across the selected masks. Only the MAX_LABEL_IDS largest
+// IDs by total area are kept; the rest is summed per group into one row with label_id NULL.
 async function queryLabelAreas(ctx) {
   const { andWhere, groupExpr } = ctx.sql;
   return ctx.queryRows(`
     WITH expanded_labels AS (
       SELECT ${groupExpr()}, UNNEST("label_ids") AS label_id, UNNEST("label_areas") AS label_area
       FROM pp_data ${andWhere(ctx.where, '"label_ids" IS NOT NULL AND "label_areas" IS NOT NULL')}
+    ),
+    label_areas AS (
+      SELECT __group__, label_id, SUM(label_area) AS total_area
+      FROM expanded_labels
+      WHERE label_id IS NOT NULL AND label_area IS NOT NULL
+      GROUP BY 1, 2
+    ),
+    top_labels AS (
+      SELECT label_id
+      FROM label_areas
+      GROUP BY 1
+      ORDER BY SUM(total_area) DESC, label_id
+      LIMIT ${MAX_LABEL_IDS}
     )
-    SELECT __group__, CAST(label_id AS VARCHAR) AS label_id, SUM(label_area) AS total_area
-    FROM expanded_labels
-    WHERE label_id IS NOT NULL AND label_area IS NOT NULL
+    SELECT
+      a.__group__,
+      CAST(t.label_id AS VARCHAR) AS label_id,
+      SUM(a.total_area) AS total_area,
+      (SELECT COUNT(DISTINCT label_id) FROM label_areas) AS label_id_total
+    FROM label_areas AS a
+    LEFT JOIN top_labels AS t ON a.label_id = t.label_id
     GROUP BY 1, 2
   `);
 }
 
-// Sorted label IDs with one color each, groups with positive area (and their labels),
-// and per-group totals and areas.
+// Sorted label IDs (plus "Other" last) with one color each, groups with positive area
+// (and their labels), per-group totals and areas, and the number of IDs in "Other".
 function prepareData(ctx, rows) {
   const ids = new Set();
   const totals = new Map();
   const areas = new Map();
+  let hasOther = false;
   for (const r of rows) {
     const g = String(r.__group__);
-    const id = String(r.label_id);
+    const isOther = r.label_id == null;
+    const id = isOther ? OTHER_ID : String(r.label_id);
     const area = Number(r.total_area);
-    ids.add(id);
+    if (isOther) hasOther = true;
+    else ids.add(id);
     totals.set(g, (totals.get(g) ?? 0) + area);
     if (!areas.has(g)) areas.set(g, new Map());
     areas.get(g).set(id, area);
@@ -36,16 +60,23 @@ function prepareData(ctx, rows) {
 
   const labelIds = sortLabelIds([...ids]);
   const groups = ctx.groups.flatMap(g => (totals.get(String(g)) ?? 0) > 0 ? [String(g)] : []);
+  // TODO: fixed palettes cycle through their colors, so different IDs share a color
+  //  when there are more IDs than palette colors.
+  const colors = ctx.color.getColors(ctx.state.palette, labelIds.length);
   return {
-    ids: labelIds,
+    ids: hasOther ? [...labelIds, OTHER_ID] : labelIds,
     groups,
     groupLabels: groups.map(g => ctx.groupLabel(g)),
     totals,
     areas,
-    // TODO: fixed palettes cycle through their colors, so different IDs share a color
-    //  when there are more IDs than palette colors.
-    colors: ctx.color.getColors(ctx.state.palette, labelIds.length),
+    colors: hasOther ? [...colors, OTHER_COLOR] : colors,
+    otherCount: hasOther ? Number(rows[0].label_id_total) - labelIds.length : 0,
   };
+}
+
+// Legend and hover name of a trace: "ID 7" or "Other (1,234 IDs)".
+function traceName(id, data) {
+  return id === OTHER_ID ? `Other (${data.otherCount.toLocaleString()} IDs)` : `ID ${id}`;
 }
 
 // One horizontal stacked bar segment per label ID; each bar is one group.
@@ -65,7 +96,7 @@ function buildTraces(ctx, data, relative, { mini = false, unit } = {}) {
     return {
       type: 'bar',
       orientation: 'h',
-      name: `ID ${id}`,
+      name: traceName(id, data),
       x: relative ? share : absolute,
       y: data.groups,
       marker: mini
@@ -73,7 +104,7 @@ function buildTraces(ctx, data, relative, { mini = false, unit } = {}) {
         : { color: data.colors[index] },
       customdata,
       ...(mini ? { hoverinfo: 'skip' } : {
-        hovertemplate: `%{customdata[0]}<br>Label ID: ${id}<br>` +
+        hovertemplate: `%{customdata[0]}<br>${traceName(id, data)}<br>` +
           `Absolute area: %{customdata[1]:,d} ${unit}<br>Relative area: %{customdata[2]:.2%}<extra></extra>`,
       }),
     };
@@ -133,6 +164,8 @@ export default {
     '',
     '- **Absolute area** – number of pixels or voxels per ID.',
     '- **Relative area** – share of the group total; sums to 100% per group.',
+    '',
+    'With more than 50 label IDs, the 50 largest by total area are shown and the rest is combined into **Other**.',
     '',
     'Larger masks contribute more to the composition. Filtering to one mask shows that mask alone.',
   ].join('\n'),
