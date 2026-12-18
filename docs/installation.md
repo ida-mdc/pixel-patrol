@@ -14,7 +14,7 @@ Download the **PixelPatrol Launcher** - a single clickable file for Windows, mac
 
 !!! note "First time running it?"
     - **Windows**: if SmartScreen shows a warning, click **More info** → **Run anyway**.
-    - **macOS**: right-click the file → **Open** → confirm **Open** when macOS warns about an unidentified developer.
+    - **macOS**: right-click the file → **Open** → confirm **Open** when macOS warns about an unidentified developer. *(M1+ Macs only; on older Intel Macs use the terminal install below.)*
     - **Linux**: make it executable first - `chmod +x pixel-patrol-launcher-linux`, then double-click it (or run it from a terminal).
 
 ---
