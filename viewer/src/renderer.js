@@ -4,14 +4,14 @@ import { buildWhere, q as _q, sample, andWhere, groupCol as _groupCol, groupExpr
 import { buildScopedWhere } from './cohort-sql.js';
 import { appendPlot, appendPlots, appendMiniPlot, niceName, escapeHtml, bargap, createFlexGrid, sliceToggles, appendGroupLegend, prependWarning, dtypeRange, dataAvailabilityWarning, groupingLabel, legendWithGrouping, formatBytes, humanList, statTable, appendInvariantTable, tilePreviewTable, renderInfoHtml, LEGEND, LAYOUT } from './plot-utils.js';
 import * as plotEngine from './plot-engine.js';
-import { META_COLS } from './schema.js';
+import { META_COLS, isSingleImage } from './schema.js';
 import { updateFilteredInfo } from './controls.js';
 import { state } from './state.js';
 import { writeUrlParams } from './url-params.js';
 import { pluginGroup, orderedGroupNames, groupPlugins } from './plugin-groups.js';
 import { buildGroupLabels } from './group-labels.js';
 import { scopeBadgeHtml, setScopeBadge, syncPinnedScopeBadge } from './scopes.js';
-import { openInspector } from './point-inspector.js';
+import { openInspector, openPanel, closeInspector } from './point-inspector.js';
 import { drawThumbnailRGBA, SPRITE } from './exhibit.js';
 
 /**
@@ -61,6 +61,7 @@ function buildCtx(conn, schema, state, colorMap, where, userWhere, groups, filte
     groupLabel: (g) => groupLabels[g] ?? String(g),
     filteredCount,
     totalRows,
+    singleImage: isSingleImage(schema, totalRows),   // one image, processed to be looked at in detail
 
     /**
      * Run arbitrary SQL against pp_data.
@@ -212,6 +213,8 @@ function buildCtx(conn, schema, state, colorMap, where, userWhere, groups, filte
 
   // Open the single-file point inspector for a row; plots and the mosaic call this.
   ctx.openInspector = (fileRowNumber, opts) => openInspector(fileRowNumber, ctx, opts);
+  // A plugin's own panel in the same drawer: ctx.panel.open({ build(body) → title, onClose }), ctx.panel.close().
+  ctx.panel = { open: openPanel, close: closeInspector };
   return ctx;
 }
 
@@ -377,7 +380,7 @@ function orderActivePlugins(activePlugins) {
  */
 async function renderOverviewGallery(container, activePlugins, ctx, collapseAllBtn) {
   const ordered      = orderActivePlugins(activePlugins);
-  const summaryPlugs = ordered.filter(p => pluginGroup(p) === 'Summary' && p.id === 'summary');
+  const summaryPlugs = ordered.filter(p => pluginGroup(p) === 'Summary' && p.pinned);
   const tilePlugs    = ordered.filter(p => !summaryPlugs.includes(p));
 
   // Pinned summary on top - rendered bare (no card header / narrative line) so

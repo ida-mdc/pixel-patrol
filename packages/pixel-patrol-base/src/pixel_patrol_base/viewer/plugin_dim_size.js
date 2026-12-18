@@ -9,6 +9,7 @@ export default {
   inputs: ['size_*'],
   group: 'Metadata',
   scope: 'image',
+  requiresData: (ctx) => !ctx.singleImage,   // comparisons across images
   multiPlot: true,
   label: 'Dimensionality',
   info: [

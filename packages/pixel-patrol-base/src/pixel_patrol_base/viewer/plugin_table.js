@@ -35,6 +35,7 @@ export default {
   shortLabel: 'Table',
   group: 'Summary',
   scope: 'image',
+  requiresData: (ctx) => !ctx.singleImage,   // comparisons across images
   info: 'Full-image statistics — one row per image, no per-slice or per-channel rows. ' +
         'Click a column header to sort. ' +
         'Search (Enter): substring match across all columns for small datasets, ' +

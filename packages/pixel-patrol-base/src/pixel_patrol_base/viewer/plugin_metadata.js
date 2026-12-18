@@ -73,6 +73,7 @@ export default {
   inputs: ['dim_order', 'dtype', 'ndim', 'pixel_size_X', 'pixel_size_Y', 'pixel_size_Z'],
   group: 'Metadata',
   scope: 'image',
+  requiresData: (ctx) => !ctx.singleImage,   // comparisons across images
   multiPlot: true,
   label: 'Metadata',
   shortLabel: 'Image Metadata',

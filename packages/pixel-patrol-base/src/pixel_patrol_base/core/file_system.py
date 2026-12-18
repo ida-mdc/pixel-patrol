@@ -101,6 +101,33 @@ def _discover_files(
                 m["imported_path_short"] = path_short
             return m
 
+        def _is_dataset_folder(sub: Path) -> bool:
+            ext_raw = sub.suffix.lower().lstrip(".")
+            by_ext = ext_raw in folder_exts and (extensions is None or ("." + ext_raw) in extensions)
+            return sub.is_dir() and (by_ext or (is_folder_dataset is not None and is_folder_dataset(sub)))
+
+        def _holds_datasets(folder: Path) -> bool:
+            """A folder some of whose sub-folders are datasets is a collection (a root of series), however recursive the loader's own check is."""
+            try:
+                return any(_is_dataset_folder(sub) for sub in folder.iterdir())
+            except OSError:
+                return False
+
+        def _folder_dataset_meta(sub: Path, depth: int) -> Dict[str, Any]:
+            meta = {**_make_meta(sub, sub.stat(), depth),
+                    "size_bytes": _folder_dataset_size(sub),
+                    FOLDER_DATASET_KEY: True}
+            if sub.suffix.lower().lstrip(".") not in folder_exts and folder_file_extension is not None:
+                meta["file_extension"] = folder_file_extension
+            return meta
+
+        if base_path.is_file():                                       # a single image named directly
+            yield base_path, _make_meta(base_path, base_path.stat(), 0)
+            continue
+        if _is_dataset_folder(base_path) and not _holds_datasets(base_path):
+            yield base_path, _folder_dataset_meta(base_path, 0)             # a store named directly: one image, not a folder of them
+            continue
+
         for dirpath, dirnames, filenames in os.walk(base_path, topdown=True):
             dir_path = Path(dirpath)
             depth    = len(dir_path.parts) - len(base_path.parts)
@@ -111,21 +138,11 @@ def _discover_files(
                     if dname.startswith("."):
                         continue
                     sub = dir_path / dname
-                    ext_raw = sub.suffix.lower().lstrip(".")
-                    by_ext = ext_raw in folder_exts and (extensions is None or ("." + ext_raw) in extensions)
-                    by_callback = not by_ext and is_folder_dataset is not None and is_folder_dataset(sub)
-                    if by_ext or by_callback:
+                    if _is_dataset_folder(sub):
                         try:
-                            stat = sub.stat()
+                            meta = _folder_dataset_meta(sub, depth + 1)
                         except OSError:
                             continue
-                        meta = {
-                            **_make_meta(sub, stat, depth + 1),
-                            "size_bytes": _folder_dataset_size(sub),
-                            FOLDER_DATASET_KEY: True,
-                        }
-                        if by_callback and folder_file_extension is not None:
-                            meta["file_extension"] = folder_file_extension
                         yield sub, meta
                     else:
                         keep_dirs.append(dname)

@@ -72,10 +72,35 @@ function ensureDrawer() {
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeInspector(); });
 }
 
+let panelClosed = null;
+function endPanel() { const done = panelClosed; panelClosed = null; done?.(); }
+
 export function closeInspector() {
   if (drawer) { drawer.style.transform = 'translateX(100%)'; drawer.inert = true; }
   pushMain(false);
   setSelectedPoint(null);
+  endPanel();
+}
+
+/**
+ * A panel for a plugin in the same side drawer: build(body) fills it and returns the title, onClose runs when the user
+ * closes it. Opening again while it is open rebuilds it in place.
+ */
+export function openPanel({ build, onClose }) {
+  ++_seq;                                   // an inspector still loading must not overwrite this
+  ensureDrawer();
+  if (panelClosed !== onClose) endPanel();
+  panelClosed = onClose ?? null;
+  const keep = bodyEl.scrollTop;
+  const title = document.getElementById('pi-title');
+  title.style.cssText = 'font-weight:600;font-size:15px;flex:1 1 auto;min-width:0';
+  bodyEl.replaceChildren();
+  bodyEl.style.gap = '22px';                // a panel may tighten it; the next one starts from the usual spacing
+  title.replaceChildren(build(bodyEl) ?? '');      // text, or elements for a title with controls
+  bodyEl.scrollTop = keep;
+  drawer.style.transform = 'translateX(0)';
+  drawer.inert = false;
+  pushMain(true);
 }
 
 // ── formatting ───────────────────────────────────────────────────────────────
@@ -332,11 +357,13 @@ function histogramsSection(ctx, row, wholeHist, wholeMin, wholeMax, channels) {
  */
 export async function openInspector(fileRowNumber, ctx, opts = {}) {
   const seq = ++_seq;
+  endPanel();
   ensureDrawer();
   drawer.style.transform = 'translateX(0)';
   drawer.inert = false;
   pushMain(true);
   setSelectedPoint(Number(fileRowNumber));
+  bodyEl.style.gap = '22px';
   bodyEl.textContent = 'Loading…';
 
   let row;

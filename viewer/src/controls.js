@@ -1,5 +1,5 @@
 import { state, setState, resetState, emit } from './state.js';
-import { BLOB_COLS } from './schema.js';
+import { BLOB_COLS, isSingleImage } from './schema.js';
 import { getPaletteNames } from './colors.js';
 import { orderedGroupNames, groupPlugins } from './plugin-groups.js';
 import { formatFrozenSidebarHtml } from './export-snapshot.js';
@@ -77,6 +77,7 @@ export function initControls(schema, totalRows, plugins, onExport, canParquet, o
     `<option value="">None</option>` +
     schema.groupCols.map(c => opt(c, c)).join('');
   groupEl.value = state.groupCol ?? '';
+  groupEl.closest('.sidebar-field').hidden = isSingleImage(schema, totalRows);     // nothing to group in one image
 
   // ── Dimension selectors ───────────────────────────────────────────────
   buildDimensionControls(schema.dimensionInfo, state.dimensions);
