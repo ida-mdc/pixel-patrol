@@ -375,7 +375,7 @@ Or drag a `.parquet` file into [pixelpatrol.app/viewer/](https://pixelpatrol.app
 
 ## Working with the sidebar
 
-- **Group by:** split and color all plots by any column (defaults to `imported_path_short` when `-p` paths were used).
+- **Group by:** split and color all plots by a column with 2–12 distinct values (defaults to `imported_path_short` when `-p` paths were used).
 - **Filter:** restrict all widgets by column + operator + value (e.g. `dtype eq uint16`, `laplacian_variance gt 500`, `file_extension not_contains .tif`).
 - **Dimension selectors:** pin a Z/T/C/S slice across all widgets.
 - **Show significance:** Mann-Whitney U brackets (Bonferroni corrected) on violin plots.
