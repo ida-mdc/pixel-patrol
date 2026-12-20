@@ -195,6 +195,7 @@ class Project:
 
         expected_parts = [Path(p) for p in processing_stats.pop("part_paths", [])]  # not persisted metadata
         raw_failed = processing_stats.pop("failed_files", [])  # not persisted in stats
+        has_memory_failure = processing_stats.pop("has_memory_failure", False)  # not persisted in stats
         if raw_failed:
             self.metadata.failed_files = _sanitize_failed_files(raw_failed, self.base_dir)
 
@@ -253,11 +254,15 @@ class Project:
             logger.info(_output_log_style("Output → '%s'", fg="green", bold=True), self.output_path)
             n_failed = processing_stats.get("n_images_failed", 0)
             if n_failed:
+                hint = (
+                    "; try raising --mb-per-worker or lowering --max-workers"
+                    if has_memory_failure
+                    else ""
+                )
                 logger.warning(_output_log_style(
-                    "%d image(s) failed and are missing from the table - see errors/warnings "
-                    "above; try raising --mb-per-worker or lowering --max-workers.",
+                    "%d image(s) failed and are missing from the table - see errors/warnings above%s.",
                     fg="red", bold=True,
-                ), n_failed)
+                ), n_failed, hint)
 
 
     def get_name(self) -> str:

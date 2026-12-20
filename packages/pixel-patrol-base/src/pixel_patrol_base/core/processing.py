@@ -52,6 +52,8 @@ import polars as pl
 import psutil
 import pyarrow.parquet as pq
 from dask.distributed import Client, LocalCluster, as_completed, get_client
+from distributed.client import FutureCancelledError
+from distributed.scheduler import KilledWorker
 from tqdm.auto import tqdm
 
 from pixel_patrol_base.config import DEFAULT_PARQUET_ROW_GROUP_SIZE, HISTOGRAM_BINS
@@ -305,6 +307,10 @@ def _task_image_count(task: Any) -> int:
     if isinstance(task, ContainerTask):
         return task.image_slice[1] - task.image_slice[0]
     return 1
+
+
+# Exceptions indicating a worker OOM/kill rather than a corrupt or unreadable file.
+_MEMORY_ERRORS = (KilledWorker, FutureCancelledError, MemoryError)
 
 
 def _count_failed_images(task: Any, failed_chunked_files: Set[int]) -> int:
@@ -876,6 +882,8 @@ def _execute_batch_task(
                                  idxed_path.file_index, None, processors, config, idxed_path.file_path)
             result.timing["load"] = result.timing.get("load", 0.0) + load_s
             results.append(result)
+        except MemoryError:
+            raise
         except Exception as exc:
             logger.warning("worker: failed to process '%s': %s", idxed_path.file_path, exc)
             failed.append({"path": idxed_path.file_path, "error": str(exc)})
@@ -940,6 +948,8 @@ def _execute_container_task(
                 result = _run_record(record, record.data, tuple(0 for _ in record.dim_order),
                                      task.file_index, child_id, processors, config, task.file_path)
                 results.append([result])
+        except MemoryError:
+            raise
         except Exception as exc:
             logger.warning("worker: failed to process sub-image %s in %s: %s",
                            child_id, task.file_path, exc)
@@ -1270,6 +1280,7 @@ def _coordinate_pipeline(
     task_type_counts:  Dict[str, int]   = {}
     all_timing:        Dict[str, float] = {}
     error_records     = 0
+    has_memory_failure = False
     failed_chunked_files: Set[int] = set()  # file_index already counted, so a second
                                              # failing chunk of the same image isn't double-counted
     t_pipeline_start  = time.monotonic()
@@ -1402,6 +1413,8 @@ def _coordinate_pipeline(
             if failed_files is not None and not isinstance(task, BatchTask) and n_new_failed > 0:
                 failed_files.append({"path": task.file_path, "error": str(exc)})
             error_records += n_new_failed
+            if isinstance(exc, _MEMORY_ERRORS):
+                has_memory_failure = True
             continue
 
         if isinstance(task, (BatchTask, ContainerTask)):
@@ -1480,6 +1493,7 @@ def _coordinate_pipeline(
         "wall_s":                    wall_s,
         "n_images_processed":        completed_records,
         "n_images_failed":           error_records,
+        "has_memory_failure":        has_memory_failure,
         "n_files":                   len(files_meta),
         "n_tasks":                   n_tasks_submitted,
         "task_types":                task_type_counts,
