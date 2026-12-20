@@ -27,6 +27,18 @@ from pixel_patrol_base.plugins.processors.raster_processor import (
 )
 
 
+# Small non-contiguous chunks (e.g. transposed Z-slices of a 3-D volume) are materialized
+# once so every metric reads contiguous cache lines instead of repeating strided DRAM walks.
+_CONTIGUOUS_COPY_MAX_BYTES = 16 * 1024 * 1024
+
+
+def _known_abs_max(ctx: MetricContext):
+    if (ctx.s_min is not None and ctx.s_max is not None
+            and np.isfinite(ctx.s_min) and np.isfinite(ctx.s_max)):
+        return max(abs(float(ctx.s_min)), abs(float(ctx.s_max)))
+    return None
+
+
 def numpy_image_compute(spec: RasterMetricSpec, arr: np.ndarray, ctx: MetricContext):
     """NumPy backend: compute one image metric on an (..., H, W) array.
 
@@ -35,15 +47,22 @@ def numpy_image_compute(spec: RasterMetricSpec, arr: np.ndarray, ctx: MetricCont
     """
     if ctx.all_nan:
         return float("nan")
-    # over='ignore': fft**2 in spectral_slope can overflow float32 harmlessly.
-    with np.errstate(invalid='ignore', divide='ignore', over='ignore'), \
+    known_max = _known_abs_max(ctx)
+    # invalid='ignore': Inf pixels produce inf-inf=NaN in Laplacian stencils (filtered out cleanly).
+    with np.errstate(invalid='ignore', divide='ignore'), \
          warnings.catch_warnings():
         warnings.filterwarnings('ignore', 'Mean of empty slice', RuntimeWarning)
         warnings.filterwarnings('ignore', 'All-NaN slice encountered', RuntimeWarning)
         warnings.filterwarnings('ignore', 'Degrees of freedom <= 0', RuntimeWarning)
         match spec.name:
-            case "laplacian_variance":       return float(np.nanmean(laplacian_variance(arr, ctx.cache)))
-            case "spectral_slope":           return float(np.nanmean(spectral_slope(arr, ctx.cache)))
+            case "laplacian_variance":
+                return float(np.nanmean(laplacian_variance(arr, ctx.cache, known_abs_max=known_max)))
+            case "spectral_slope":
+                if (ctx.s_min is not None and ctx.s_max is not None
+                        and (not np.issubdtype(arr.dtype, np.integer) or arr.dtype.itemsize <= 4)
+                        and np.isfinite(ctx.s_min) and ctx.s_min == ctx.s_max):
+                    return float("nan")
+                return float(np.nanmean(spectral_slope(arr, ctx.cache, known_abs_max=known_max)))
             case "dark_clipping_fraction":
                 if (ctx.s_min is not None and np.issubdtype(arr.dtype, np.integer)
                         and arr.dtype.itemsize <= 4 and ctx.s_min > np.iinfo(arr.dtype).min):
@@ -78,6 +97,8 @@ class RasterImageProcessor:
         if y_ax != len(dim_order_out) - 2 or x_ax != len(dim_order_out) - 1:
             other = [i for i in range(chunk.ndim) if i not in (y_ax, x_ax)]
             chunk = chunk.transpose(other + [y_ax, x_ax])
+        if not chunk.flags.c_contiguous and chunk.nbytes <= _CONTIGUOUS_COPY_MAX_BYTES:
+            chunk = np.ascontiguousarray(chunk)
         features = record.features
         nan_frac = features.get(MetricNames.NAN_FRACTION)
         ctx = MetricContext(

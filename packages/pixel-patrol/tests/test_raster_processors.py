@@ -367,9 +367,53 @@ def test_laplacian_variance_small_image_returns_nan(quality_proc):
     assert np.isnan(row.get("laplacian_variance", np.nan))
 
 
-def test_laplacian_variance_flat_image_scores_zero(quality_proc):
-    data = np.full((8, 8), 255, dtype=np.uint8)
+@pytest.mark.parametrize("dtype,val", [(np.uint8, 255), (np.float64, 1e200)])
+def test_laplacian_variance_flat_image_scores_zero(quality_proc, dtype, val):
+    data = np.full((8, 8), val, dtype=dtype)
     assert _chunk(quality_proc, data, "YX")["laplacian_variance"] == pytest.approx(0.0, abs=1e-6)
+
+
+def test_laplacian_variance_tiled_matches_full_plane(quality_proc):
+    """Multi-tile image (>512x512, non-multiple of tile size) must match exact full-plane float64 variance."""
+    rng = np.random.default_rng(11)
+    data = rng.integers(0, 65535, (600, 700), dtype=np.uint16)
+    f = data.astype(np.float64)
+    lap = f[1:-1, :-2] + f[1:-1, 2:] + f[:-2, 1:-1] + f[2:, 1:-1] - 4.0 * f[1:-1, 1:-1]
+    expected = float(np.var(lap))
+    row = _chunk(quality_proc, data, "YX")
+    assert row["laplacian_variance"] == pytest.approx(expected, rel=1e-10)
+
+
+@pytest.mark.parametrize("dtype,scale", [(np.float32, 1e18), (np.float32, 1e20), (np.float16, 300)])
+def test_laplacian_variance_large_values_no_overflow(quality_proc, dtype, scale):
+    """Large float values must not overflow internal float32 squaring (#349)."""
+    rng = np.random.default_rng(12)
+    data = (rng.standard_normal((64, 64)) * scale).astype(dtype)
+    f = data.astype(np.float64)
+    lap = f[1:-1, :-2] + f[1:-1, 2:] + f[:-2, 1:-1] + f[2:, 1:-1] - 4.0 * f[1:-1, 1:-1]
+    expected = float(np.var(lap))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        row = _chunk(quality_proc, data, "YX")
+    assert np.isfinite(row["laplacian_variance"])
+    assert row["laplacian_variance"] == pytest.approx(expected, rel=1e-6)
+
+
+def test_quality_metrics_inf_pixels_excluded(quality_proc):
+    """Scattered Inf pixels must not poison laplacian_variance or spectral_slope; all-Inf returns NaN."""
+    rng = np.random.default_rng(13)
+    data = rng.standard_normal((64, 64)).astype(np.float32) * 50.0 + 100.0
+    data[10, 10] = np.inf
+    data[20, 20] = -np.inf
+    all_inf = np.full((64, 64), np.inf, dtype=np.float32)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        row = _chunk(quality_proc, data, "YX")
+        row_inf = _chunk(quality_proc, all_inf, "YX")
+    assert np.isfinite(row["laplacian_variance"])
+    assert np.isfinite(row["spectral_slope"])
+    assert np.isnan(row_inf["laplacian_variance"])
+    assert np.isnan(row_inf["spectral_slope"])
 
 
 # ---------------------------------------------------------------------------
@@ -403,6 +447,60 @@ def test_spectral_slope_negative_for_natural_content(quality_proc):
     # get a realistic image-like spectrum that's clearly negative.
     blurred = _blurred(data)
     assert _chunk(quality_proc, blurred, "YX")["spectral_slope"] < 0
+
+
+@pytest.mark.parametrize("dtype,scale,offset", [
+    (np.float32, 1e20, 0.0),
+    (np.float32, 1e35, 1e36),
+    (np.float64, 1e200, 0.0),
+    (np.float64, 1.0, 1e5),
+    (np.float32, 1.0, 100.0),
+])
+def test_spectral_slope_scale_and_offset_invariant_no_overflow(quality_proc, dtype, scale, offset):
+    """spectral_slope is invariant to affine intensity scaling/DC offset and must not overflow (#349)."""
+    rng = np.random.default_rng(14)
+    base = _blurred(rng.standard_normal((64, 64)).astype(np.float64))
+    ref = _chunk(quality_proc, base.astype(np.float32), "YX")["spectral_slope"]
+    scaled = (base * scale + offset).astype(dtype)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        got = _chunk(quality_proc, scaled, "YX")["spectral_slope"]
+    assert np.isfinite(got)
+    assert got == pytest.approx(ref, rel=1e-2)
+
+
+def test_spectral_slope_recovers_known_power_law_across_tiles(quality_proc):
+    """Multi-tile Welch PSD + radial binning recovers a synthetic 1/f^3 slope accurately."""
+    h, w = 800, 900
+    rng = np.random.default_rng(15)
+    F = np.fft.rfft2(rng.standard_normal((h, w)))
+    r = np.sqrt(np.fft.fftfreq(h)[:, None] ** 2 + np.fft.rfftfreq(w)[None, :] ** 2)
+    r[0, 0] = 1.0
+    F *= r ** (-3.0 / 2.0)
+    F[0, 0] = 0.0
+    img = (np.fft.irfft2(F, s=(h, w)) * 50.0 + 1000.0).astype(np.float32)
+    slope = _chunk(quality_proc, img, "YX")["spectral_slope"]
+    assert slope == pytest.approx(-3.0, abs=0.15)
+
+
+def test_quality_processor_bounded_memory(quality_proc):
+    """Peak working memory of raster-quality must stay bounded even on large uint8 planes (#341)."""
+    import tracemalloc
+    rng = np.random.default_rng(16)
+    # 3072x3072 uint8 = 9 MB; old implementation allocated ~500 MB (>50x).
+    data = rng.integers(0, 256, (3072, 3072), dtype=np.uint8)
+    rec = record_from(data, {"dim_order": "YX"})
+    # Warm up LRU grid cache before measuring per-call working memory.
+    quality_proc.run_chunk(rec)
+    tracemalloc.start()
+    try:
+        row = quality_proc.run_chunk(rec)
+        _, peak_bytes = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert np.isfinite(row["laplacian_variance"])
+    assert np.isfinite(row["spectral_slope"])
+    assert peak_bytes < 50 * 1024 * 1024, f"Peak memory too high: {peak_bytes / 1e6:.1f} MB"
 
 
 # ---------------------------------------------------------------------------
