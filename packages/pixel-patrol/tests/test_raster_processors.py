@@ -651,3 +651,90 @@ def test_feature_reuse_matches_standalone(proc, hist_proc, quality_proc, arr):
             else:
                 assert b == a
 
+
+# ---------------------------------------------------------------------------
+# Declared nodata masking (#348)
+# ---------------------------------------------------------------------------
+
+def test_nodata_excluded_and_separated_from_nan(proc, hist_proc, quality_proc):
+    """Finite nodata (e.g. NetCDF 9.97e36) is excluded from stats/hist/quality without
+    being merged into nan_fraction or histogram_nan_count, and standalone matches feature reuse."""
+    rng = np.random.default_rng(21)
+    arr = (rng.standard_normal((64, 64)) * 10.0 + 100.0).astype(np.float32)
+    fill = np.float32(9.97e36)
+    arr[:10, :] = fill        # 640 declared nodata pixels
+    arr[10, :12] = np.nan     # 12 real IEEE NaN pixels
+    valid = arr[np.isfinite(arr) & (arr != fill)]
+
+    # Pass Python float (float64) nodata_value to verify float32 casting match.
+    rec = record_from(arr, {"dim_order": "YX", "nodata_value": float(fill)})
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        basic = proc.run_chunk(rec)
+        rec_with_basic = replace(rec, features=basic)
+        hist = hist_proc.run_chunk(rec_with_basic)
+        hist_standalone = hist_proc.run_chunk(rec)
+        qual = quality_proc.run_chunk(rec_with_basic)
+        qual_standalone = quality_proc.run_chunk(rec)
+
+    assert basic["finite_pixel_count"] == valid.size
+    assert basic["nan_fraction"] == pytest.approx(12 / arr.size)
+    assert basic["min_intensity"] == pytest.approx(float(valid.min()), rel=1e-5)
+    assert basic["max_intensity"] == pytest.approx(float(valid.max()), rel=1e-5)
+    assert basic["mean_intensity"] == pytest.approx(float(valid.mean(dtype=np.float64)), rel=1e-5)
+    assert basic["std_intensity"] == pytest.approx(float(valid.std(dtype=np.float64)), rel=1e-5)
+
+    assert hist["histogram_nan_count"] == 12
+    assert hist["histogram_counts"].sum() == valid.size
+    assert hist["histogram_max"] == pytest.approx(float(valid.max()), rel=1e-5)
+    np.testing.assert_array_equal(hist["histogram_counts"], hist_standalone["histogram_counts"])
+
+    assert np.isfinite(qual["laplacian_variance"]) and qual["laplacian_variance"] < 1e6
+    assert np.isfinite(qual["spectral_slope"])
+    assert qual == pytest.approx(qual_standalone, nan_ok=True)
+
+
+def test_nodata_integer_clipping_and_all_nodata(proc, hist_proc, quality_proc):
+    """Integer nodata at dtype.min (e.g. SRTM -32768) does not count as dark clipping,
+    and an all-nodata chunk yields NaN stats with 0 NaN count and no warnings."""
+    arr = np.full((32, 32), 500, dtype=np.int16)
+    arr[:16, :] = -32768  # half declared nodata at int16.min
+    arr[16, :8] = 32767   # 8 genuine bright-clipped pixels out of 512 valid
+
+    rec = record_from(arr, {"dim_order": "YX", "nodata_value": -32768})
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        basic = proc.run_chunk(rec)
+        qual = quality_proc.run_chunk(replace(rec, features=basic))
+        qual_standalone = quality_proc.run_chunk(rec)
+
+    assert basic["min_intensity"] == 500.0
+    assert basic["finite_pixel_count"] == 512
+    assert qual["dark_clipping_fraction"] == 0.0
+    assert qual["bright_clipping_fraction"] == pytest.approx(8 / 512, rel=1e-5)
+    assert qual == qual_standalone
+
+    # All-nodata chunk: zero warnings, NaN stats, 0 finite/nan pixels, empty histogram.
+    all_nd = record_from(np.zeros((16, 16), dtype=np.uint8), {"dim_order": "YX", "nodata_value": 0})
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        b = proc.run_chunk(all_nd)
+        h = hist_proc.run_chunk(replace(all_nd, features=b))
+        q = quality_proc.run_chunk(replace(all_nd, features=b))
+    assert b["finite_pixel_count"] == 0 and b["nan_fraction"] == 0.0
+    assert np.isnan(b["mean_intensity"]) and np.isnan(h["histogram_min"])
+    assert h["histogram_nan_count"] == 0 and h["histogram_counts"].sum() == 0
+    for k in ("laplacian_variance", "spectral_slope", "dark_clipping_fraction", "bright_clipping_fraction"):
+        assert np.isnan(q[k])
+
+
+def test_nodata_out_of_range_and_nan_nodata_safe(proc, quality_proc):
+    """Out-of-range integer nodata and NaN nodata_value are safely ignored."""
+    u8 = np.arange(16, dtype=np.uint8).reshape(4, 4)
+    b = proc.run_chunk(record_from(u8, {"dim_order": "YX", "nodata_value": -9999}))
+    assert b["finite_pixel_count"] == 16 and b["min_intensity"] == 0.0
+
+    f32 = np.array([[1.0, np.nan], [2.0, 3.0]], dtype=np.float32)
+    b2 = proc.run_chunk(record_from(f32, {"dim_order": "YX", "nodata_value": float("nan")}))
+    assert b2["finite_pixel_count"] == 3 and b2["nan_fraction"] == pytest.approx(0.25)
+
