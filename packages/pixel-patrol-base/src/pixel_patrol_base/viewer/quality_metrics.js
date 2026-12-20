@@ -22,8 +22,7 @@ export const QUALITY_METRIC_INFO = {
   },
   dark_clipping_fraction: {
     desc: 'Fraction of pixels at the dtype\'s minimum representable value (0 for unsigned integers; ' +
-          'NaN for float, which has no fixed lower bound). Detects underexposure, background, and ' +
-          'nodata at the dark end.',
+          'NaN for float, which has no fixed lower bound). Detects underexposure and dark background.',
     hintUp: 'more dark-clipped pixels', hintDown: 'fewer dark-clipped pixels', goodDirection: 'down',
   },
   bright_clipping_fraction: {

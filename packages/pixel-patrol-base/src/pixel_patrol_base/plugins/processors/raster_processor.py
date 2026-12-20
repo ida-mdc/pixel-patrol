@@ -549,9 +549,9 @@ class BasicMetricsProcessor(RasterProcessor):
     DESCRIPTION = "Computes basic per-image intensity statistics (min, max, mean, std), the finite-pixel count, and the NaN fraction, aggregated across chunks and dimensions."
     METRICS = (
         RasterMetricSpec(name=MetricNames.MIN_INTENSITY,      data_type=np.float32, aggregate_rows=_scalar_rows_agg(np.nanmin),
-                         description="Minimum pixel intensity over the covered extent (ignoring NaNs)."),
+                         description="Minimum intensity over valid pixels in the covered extent."),
         RasterMetricSpec(name=MetricNames.MAX_INTENSITY,      data_type=np.float32, aggregate_rows=_scalar_rows_agg(np.nanmax),
-                         description="Maximum pixel intensity over the covered extent (ignoring NaNs)."),
+                         description="Maximum intensity over valid pixels in the covered extent."),
         RasterMetricSpec(name=MetricNames.MEAN_INTENSITY,     data_type=np.float32, aggregate_rows=_weighted_mean_agg,
                          description="Pixel-count-weighted mean intensity over the covered extent."),
         RasterMetricSpec(name=MetricNames.STD_INTENSITY,      data_type=np.float32, aggregate_rows=_pooled_std_agg,
