@@ -6,6 +6,7 @@ import {
   classifyDtypes,
   DTYPE_NORM,
   populatedExtent,
+  formatPixelWarning,
 } from '../../src/pixel_patrol_base/viewer/plugin_histogram.js';
 
 const NBINS = 256;
@@ -248,5 +249,26 @@ describe('accumulateGroupHistograms - the core cross-image bug fix', () => {
     const { uint: { g: gd } } = accumulateGroupHistograms(records);
     expect(gd.nanSum).toBeCloseTo(0.5);
     expect(gd.sums.reduce((a, b) => a + b, 0)).toBeCloseTo(0.5);
+  });
+});
+
+describe('formatPixelWarning', () => {
+  it('returns null when no group has excluded pixels', () => {
+    expect(formatPixelWarning('Nodata pixels excluded from histograms', { a: 0, b: 0 })).toBeNull();
+    expect(formatPixelWarning('Nodata pixels excluded from histograms', {})).toBeNull();
+  });
+
+  it('formats a single-group warning with parenthesized percentage', () => {
+    expect(formatPixelWarning('Nodata pixels excluded from histograms', { all: 0.385 }))
+      .toBe('Nodata pixels excluded from histograms (38.50%).');
+  });
+
+  it('lists only affected groups in multi-group warnings using groupLabel', () => {
+    const out = formatPixelWarning(
+      'Nodata pixels excluded from histograms',
+      { a: 0.385, b: 0, c: 0.121 },
+      g => ({ a: 'Alps', b: 'Plain', c: 'Coast' }[g]),
+    );
+    expect(out).toBe('Nodata pixels excluded from histograms: Alps: 38.50%, Coast: 12.10%.');
   });
 });
