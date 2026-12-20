@@ -81,6 +81,27 @@ def test_failed_images_warned_at_the_end(project: Project, tmp_path: Path, caplo
         project._save_result(None, stats, parts_dir, ProcessingConfig(), [])
 
     assert "9 image(s) failed" in caplog.text
+    assert "--mb-per-worker" not in caplog.text
+    assert "--max-workers" not in caplog.text
+
+
+def test_memory_failed_images_include_memory_hint(project: Project, tmp_path: Path, caplog):
+    parts_dir = tmp_path / "_parts_out"
+    parts_dir.mkdir()
+    _write_part(parts_dir / "part_0000.parquet", [1, 2])
+
+    stats = {
+        "part_paths": [str(parts_dir / "part_0000.parquet")],
+        "n_images_failed": 2,
+        "has_memory_failure": True,
+    }
+    with caplog.at_level(logging.WARNING):
+        project._save_result(None, stats, parts_dir, ProcessingConfig(), [])
+
+    assert "2 image(s) failed" in caplog.text
+    assert "--mb-per-worker" in caplog.text
+    assert "--max-workers" in caplog.text
+    assert "has_memory_failure" not in project.metadata.processing_stats
 
 
 def test_no_failed_images_no_warning(project: Project, tmp_path: Path, caplog):
