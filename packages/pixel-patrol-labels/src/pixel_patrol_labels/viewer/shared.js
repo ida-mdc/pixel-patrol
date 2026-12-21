@@ -80,6 +80,12 @@ export function buildControlsContainer(container) {
   return controls;
 }
 
+// Remove all plots in root and release their Plotly resources before redrawing.
+export function clearPlots(root) {
+  for (const plot of root.querySelectorAll('.js-plotly-plot')) Plotly.purge(plot);
+  root.replaceChildren();
+}
+
 // Up to this count, a count axis gets one tick per whole number; auto ticks would
 // otherwise fall between integers and repeat labels after rounding (1, 1, 2, 2).
 const MAX_LINEAR_TICK_COUNT = 10;

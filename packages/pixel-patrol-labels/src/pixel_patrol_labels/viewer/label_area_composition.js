@@ -1,4 +1,4 @@
-import { sortLabelIds, buildControlsContainer, buildToggle, querySizeUnit } from './shared.js';
+import { sortLabelIds, buildControlsContainer, buildToggle, querySizeUnit, clearPlots } from './shared.js';
 
 // Above this many label IDs, the IDs with the smallest total area are combined into "Other".
 const MAX_LABEL_IDS = 50;
@@ -6,6 +6,7 @@ const OTHER_ID = 'other';
 const OTHER_COLOR = '#b0b0b0';
 
 // TODO: make "Other" expandable (e.g. show the next 50 IDs on click).
+
 // Total area per (group, label ID) across the selected masks. Only the MAX_LABEL_IDS largest
 // IDs by total area are kept; the rest is summed per group into one row with label_id NULL.
 async function queryLabelAreas(ctx) {
@@ -113,7 +114,7 @@ function buildTraces(ctx, data, relative, { mini = false, unit } = {}) {
 
 // Shared layout for the full plot and the overview tile. The label ID legend sits below the
 // x-axis; Plotly positions legends relative to the plot area, so pixels are converted to that unit.
-function buildLayout(ctx, data, relative, { mini = false, unit } = {}) {
+function buildLayout(data, relative, { mini = false, unit } = {}) {
   const axisSpace = 70;
   const legendSpace = Math.min(160, 20 + Math.ceil(data.ids.length / 8) * 20);
   const plotHeight = Math.max(120, data.groups.length * 55);
@@ -165,7 +166,8 @@ export default {
     '- **Absolute area** – number of pixels or voxels per ID.',
     '- **Relative area** – share of the group total; sums to 100% per group.',
     '',
-    'With more than 50 label IDs, the 50 largest by total area are shown and the rest is combined into **Other**.',
+    `With more than ${MAX_LABEL_IDS} label IDs, the ${MAX_LABEL_IDS} largest by total area are shown ` +
+      'and the rest is combined into **Other**.',
     '',
     'Larger masks contribute more to the composition. Filtering to one mask shows that mask alone.',
   ].join('\n'),
@@ -182,7 +184,7 @@ export default {
     const data = prepareData(ctx, await queryLabelAreas(ctx));
     if (!data.ids.length || !data.groups.length) return false;
 
-    ctx.plot.appendMini(container, buildTraces(ctx, data, true, { mini: true }), buildLayout(ctx, data, true, { mini: true }));
+    ctx.plot.appendMini(container, buildTraces(ctx, data, true, { mini: true }), buildLayout(data, true, { mini: true }));
     return true;
   },
 
@@ -206,11 +208,8 @@ export default {
     // Data is loaded once; toggling only redraws.
     function draw() {
       const relative = relativeToggle.checked;
-      for (const plot of plotRoot.querySelectorAll('.js-plotly-plot')) {
-        Plotly.purge(plot);
-      }
-      plotRoot.replaceChildren();
-      ctx.plot.append(plotRoot, buildTraces(ctx, data, relative, { unit }), buildLayout(ctx, data, relative, { unit }));
+      clearPlots(plotRoot);
+      ctx.plot.append(plotRoot, buildTraces(ctx, data, relative, { unit }), buildLayout(data, relative, { unit }));
     }
 
     relativeToggle.addEventListener('change', draw);

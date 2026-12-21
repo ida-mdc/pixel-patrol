@@ -8,6 +8,7 @@ import {
   buildControlsContainer,
   buildToggle,
   querySizeUnit,
+  clearPlots,
 } from './shared.js';
 
 const NUM_COL = 'label_size';
@@ -232,10 +233,7 @@ export default {
         if (!statsCache.has(relative)) statsCache.set(relative, await queryStats(ctx, source));
         const stats = statsCache.get(relative);
 
-        for (const plot of plotRoot.querySelectorAll('.js-plotly-plot')) {
-          Plotly.purge(plot);
-        }
-        plotRoot.replaceChildren();
+        clearPlots(plotRoot);
 
         if (!stats.length) {
           const message = excludedIds.length

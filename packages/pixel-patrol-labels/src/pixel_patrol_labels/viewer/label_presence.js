@@ -1,4 +1,11 @@
-import { sortLabelIds, buildControlsContainer, buildToggle, integerTicks, keepIntegerTicksOnZoom } from './shared.js';
+import {
+  sortLabelIds,
+  buildControlsContainer,
+  buildToggle,
+  integerTicks,
+  keepIntegerTicksOnZoom,
+  clearPlots,
+} from './shared.js';
 
 // The heatmap is shown by default instead of bars from this many groups with label data,
 // and this many label IDs, once there are more bars (groups × label IDs) than can be compared.
@@ -60,7 +67,7 @@ function presenceValue(data, id, g, relative) {
 
 // Groups with label data, in plot order.
 function groupsWithData(ctx, data) {
-  return ctx.groups.filter((g) => data.totals.has(String(g)));
+  return ctx.groups.filter(g => data.totals.has(String(g)));
 }
 
 // Highest number of masks containing a single label ID in any group.
@@ -114,13 +121,13 @@ function buildLayout(ctx, data, relative, mini = false) {
 // One heatmap trace: a row per group with label data, a column per label ID.
 function buildHeatmapTraces(ctx, data, relative, mini = false) {
   const groups = groupsWithData(ctx, data);
-  const z = groups.map((g) => data.ids.map((id) => presenceValue(data, id, g, relative)));
-  const customdata = groups.map((g) => data.ids.map(() => data.totals.get(String(g))));
+  const z = groups.map(g => data.ids.map(id => presenceValue(data, id, g, relative)));
+  const customdata = groups.map(g => data.ids.map(() => data.totals.get(String(g))));
   const value = relative ? 'Presence: %{z:.1%}' : 'Number of masks: %{z:d} of %{customdata}';
   return [{
     type: 'heatmap',
     x: data.ids,
-    y: groups.map((g) => ctx.groupLabel(g)),
+    y: groups.map(g => ctx.groupLabel(g)),
     z,
     customdata,
     colorscale: HEATMAP_COLORSCALE,
@@ -147,16 +154,8 @@ function buildHeatmapLayout(ctx, data, mini = false) {
   };
 }
 
-// Grouped bar chart or heatmap of label presence, or a message when there is nothing to plot.
+// Grouped bar chart or heatmap of label presence.
 function renderPresence(container, ctx, data, relative, heatmap) {
-  if (!data.totals.size) {
-    container.innerHTML = '<div class="no-data">No label data available.</div>';
-    return;
-  }
-  if (!data.ids.length) {
-    container.innerHTML = '<div class="no-data">No label IDs present.</div>';
-    return;
-  }
   if (heatmap) {
     ctx.plot.append(container, buildHeatmapTraces(ctx, data, relative), buildHeatmapLayout(ctx, data));
   } else {
@@ -212,8 +211,8 @@ export default {
 
   async render(container, ctx) {
     const data = prepareData(await queryLabelPresence(ctx));
-    if (!data.totals.size || !data.ids.length) {
-      renderPresence(container, ctx, data, true, false);
+    if (!data.ids.length) {
+      container.innerHTML = '<div class="no-data">No label data available.</div>';
       return;
     }
 
@@ -235,10 +234,7 @@ export default {
 
     // Data is loaded once; toggling only redraws.
     function draw() {
-      for (const plot of plotRoot.querySelectorAll('.js-plotly-plot')) {
-        Plotly.purge(plot);
-      }
-      plotRoot.replaceChildren();
+      clearPlots(plotRoot);
       renderPresence(plotRoot, ctx, data, relativeToggle.checked, heatmapToggle.checked);
     }
 

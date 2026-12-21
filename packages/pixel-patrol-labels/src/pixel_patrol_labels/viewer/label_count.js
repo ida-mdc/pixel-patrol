@@ -1,4 +1,11 @@
-import { queryLabelIds, buildLabelIdSelector, filteredLabelCountExpr, integerTicks, keepIntegerTicksOnZoom } from './shared.js';
+import {
+  queryLabelIds,
+  buildLabelIdSelector,
+  filteredLabelCountExpr,
+  integerTicks,
+  keepIntegerTicksOnZoom,
+  clearPlots,
+} from './shared.js';
 
 // Label count frequencies per group, counting only the IDs that are not excluded.
 async function queryLabelCounts(ctx, excludedIds = []) {
@@ -162,22 +169,17 @@ export default {
     container.append(controlsRoot, plotRoot);
 
     async function draw(excludedIds = []) {
-      const rows = await queryLabelCounts(ctx, excludedIds);
-      for (const plot of plotRoot.querySelectorAll('.js-plotly-plot')) {
-        Plotly.purge(plot);
+      selector.setDisabled(true);
+      try {
+        const rows = await queryLabelCounts(ctx, excludedIds);
+        clearPlots(plotRoot);
+        renderDistribution(plotRoot, ctx, rows);
+      } finally {
+        selector.setDisabled(false);
       }
-      plotRoot.replaceChildren();
-      renderDistribution(plotRoot, ctx, rows);
     }
 
     const selector = buildLabelIdSelector(controlsRoot, labelIds, draw);
-
-    // Initial rendering with all label IDs included.
-    selector.setDisabled(true);
-    try {
-      await draw();
-    } finally {
-      selector.setDisabled(false);
-    }
+    await draw();
   },
 };

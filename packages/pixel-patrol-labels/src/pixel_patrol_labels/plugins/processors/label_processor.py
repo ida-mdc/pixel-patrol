@@ -16,9 +16,6 @@ class LabelMetricNames(StrEnum):
     LABEL_IDS         = "label_ids"
     LABEL_AREAS       = "label_areas"
     LABEL_MIN_SIZE    = "label_min_size"
-    # In case of ties, argmin/argmax return the first occurrence.
-    # Since label_ids is sorted, the smallest label ID is selected.
-    # TODO: Consider supporting multiple IDs with equal extremal sizes.
     LABEL_MIN_SIZE_ID = "label_min_size_id"
     LABEL_MAX_SIZE    = "label_max_size"
     LABEL_MAX_SIZE_ID = "label_max_size_id"
@@ -32,9 +29,9 @@ class LabelMetricNames(StrEnum):
 # ---------------------------------------------------------------------------
 
 # TODO: decide whether to support memory chunks. The current metrics could be merged by
-#  summing label_areas per label ID across chunks, but potential future spatial metrics 
-# (e.g. connected components, perimeter, adjacency) depend on chunk borders and cannot 
-# be merged that way.
+#  summing label_areas per label ID across chunks, but potential future spatial metrics
+#  (e.g. connected components, perimeter, adjacency) depend on chunk borders and cannot
+#  be merged that way.
 def _single_chunk_agg(spec: RasterMetricSpec, rows: list) -> Any:
     """Return the metric value for a single chunk."""
     if not rows:
@@ -84,6 +81,9 @@ def numpy_label_compute(arr: np.ndarray) -> Dict[str, Any]:
     # TODO: warn when label_count is high and many labels have size 1; likely an
     #  intensity image passed as a mask (what about uint8 inputs?).
 
+    # In case of ties, argmin/argmax return the first occurrence.
+    # Since label_ids is sorted, the smallest label ID is selected.
+    # TODO: Consider supporting multiple IDs with equal extremal sizes.
     min_idx = np.argmin(counts)
     max_idx = np.argmax(counts)
 

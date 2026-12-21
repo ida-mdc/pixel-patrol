@@ -3,9 +3,8 @@ import {
   buildLabelIdSelector,
   filteredLabelAreasExpr,
   querySizeUnit,
+  clearPlots,
 } from './shared.js';
-
-const LOAD_ERROR_HTML = '<div class="no-data">Failed to load label statistics.</div>';
 
 // Metric shown in the overview tile, in order of preference.
 const OVERVIEW_METRIC_PREF = ['label_median_size', 'label_mean_size'];
@@ -225,40 +224,26 @@ export default {
   },
 
   async render(container, ctx) {
-    try {
-      const labelIds = await queryLabelIds(ctx);
-      const unit = await querySizeUnit(ctx);
+    const [labelIds, unit] = await Promise.all([queryLabelIds(ctx), querySizeUnit(ctx)]);
 
-      const controlsRoot = document.createElement('div');
-      const plotRoot = document.createElement('div');
-      container.append(controlsRoot, plotRoot);
+    const controlsRoot = document.createElement('div');
+    const plotRoot = document.createElement('div');
+    container.append(controlsRoot, plotRoot);
 
-      async function draw(excludedIds = []) {
-        for (const plot of plotRoot.querySelectorAll('.js-plotly-plot')) {
-          Plotly.purge(plot);
-        }
-        plotRoot.replaceChildren();
-
-        try {
-          await renderStatistics(plotRoot, ctx, unit, excludedIds);
-        } catch (error) {
-          console.error('Label size statistics:', error);
-          plotRoot.innerHTML = LOAD_ERROR_HTML;
-        }
-      }
-
-      const selector = buildLabelIdSelector(controlsRoot, labelIds, draw);
-
-      // Initial rendering with all label IDs included.
+    async function draw(excludedIds = []) {
       selector.setDisabled(true);
+      clearPlots(plotRoot);
       try {
-        await draw();
+        await renderStatistics(plotRoot, ctx, unit, excludedIds);
+      } catch (error) {
+        console.error('Label size statistics:', error);
+        plotRoot.innerHTML = '<div class="no-data">Failed to load label statistics.</div>';
       } finally {
         selector.setDisabled(false);
       }
-    } catch (error) {
-      console.error('Label size statistics:', error);
-      container.innerHTML = LOAD_ERROR_HTML;
     }
+
+    const selector = buildLabelIdSelector(controlsRoot, labelIds, draw);
+    await draw();
   },
 };

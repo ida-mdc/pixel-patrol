@@ -7,6 +7,7 @@ import {
   querySizeUnit,
   integerTicks,
   keepIntegerTicksOnZoom,
+  clearPlots,
 } from './shared.js';
 
 const MAX_BINS = 100;
@@ -232,10 +233,7 @@ export default {
       try {
         stats ??= await querySizeStats(ctx, excludedIds);
 
-        for (const plot of plotRoot.querySelectorAll('.js-plotly-plot')) {
-          Plotly.purge(plot);
-        }
-        plotRoot.replaceChildren();
+        clearPlots(plotRoot);
 
         if (!stats.total) {
           const message = excludedIds.length
