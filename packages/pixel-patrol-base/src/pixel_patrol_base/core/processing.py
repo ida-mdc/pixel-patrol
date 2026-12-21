@@ -1305,8 +1305,9 @@ def _coordinate_pipeline(
         logger.info("If workers keep pausing/restarting on memory, raise --mb-per-worker (currently %.0f).",
                     config.effective_mb_per_worker())
 
-    loader_ref     = client.scatter(loader,        broadcast=True)
-    processors_ref = client.scatter([processors],  broadcast=True)[0]
+    # hash=False avoids key-release races across back-to-back runs on a reused client.
+    loader_ref     = client.scatter(loader,        broadcast=True, hash=False)
+    processors_ref = client.scatter([processors],  broadcast=True, hash=False)[0]
 
     _executor_for: Dict[type, Any] = {
         BatchTask:       _execute_batch_task,
