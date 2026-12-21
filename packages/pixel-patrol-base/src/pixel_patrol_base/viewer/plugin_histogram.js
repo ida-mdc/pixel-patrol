@@ -77,6 +77,21 @@ function warningBanner(text, marginBottom = 16) {
   return el;
 }
 
+/**
+ * Format a pixel-exclusion warning banner (matching the NaN warning style),
+ * or return null when no group has a positive excluded fraction.
+ */
+export function formatPixelWarning(prefix, fracByGroup, groupLabel = g => g) {
+  const groups = Object.keys(fracByGroup);
+  const affected = groups.filter(g => fracByGroup[g] > 0);
+  if (!affected.length) return null;
+  if (groups.length === 1) {
+    return `${prefix} (${(fracByGroup[affected[0]] * 100).toFixed(2)}%).`;
+  }
+  const parts = affected.map(g => `${groupLabel(g)}: ${(fracByGroup[g] * 100).toFixed(2)}%`);
+  return `${prefix}: ${parts.join(', ')}.`;
+}
+
 function isClose(a, b, rtol = 1e-9, atol = 1e-9) {
   return Math.abs(a - b) <= atol + rtol * Math.abs(b);
 }
@@ -313,7 +328,8 @@ export default {
     const hasDtype = ctx.schema.allCols.includes('dtype');
     const hasNames = ctx.schema.allCols.includes('name');
     const hasPath  = ctx.schema.allCols.includes('path');
-    const hasNanCount = ctx.schema.allCols.includes('histogram_nan_count');
+    const hasNanCount    = ctx.schema.allCols.includes('histogram_nan_count');
+    const hasNodataCount = ctx.schema.allCols.includes('nodata_count');
 
     try {
       const [availRow] = await ctx.queryRows(
@@ -367,6 +383,9 @@ export default {
       const nanWarning = hasNanCount ? warningBanner('', 20) : null;
       if (nanWarning) { nanWarning.style.display = 'none'; container.appendChild(nanWarning); }
 
+      const nodataWarning = hasNodataCount ? warningBanner('', 20) : null;
+      if (nodataWarning) { nodataWarning.style.display = 'none'; container.appendChild(nodataWarning); }
+
       // One panel per kind — int/uint get a per-panel mode toggle, float does not.
       const panels = {};
       for (const kind of presentKinds) {
@@ -416,9 +435,10 @@ export default {
       }
 
       // Cached across mode/spread toggles — re-populated on every other control change.
-      let kindData      = null; // { [kind]: { [group]: { sums, sumSq, sumsNorm, sumSqNorm, count, aMin, aMax, nMin, nMax } } }
-      let imageOverlay  = null; // { ys, aMin, aMax, nMin, nMax, kind, label }
-      let indivImages   = null; // { rows: [...], overflow: bool } | null
+      let kindData       = null; // { [kind]: { [group]: { sums, sumSq, sumsNorm, sumSqNorm, count, aMin, aMax, nMin, nMax } } }
+      let nodataByGroup  = null; // { [group]: mean nodata fraction }
+      let imageOverlay   = null; // { ys, aMin, aMax, nMin, nMax, kind, label }
+      let indivImages    = null; // { rows: [...], overflow: bool } | null
 
       const fetchAndAccumulate = async () => {
         const { q } = ctx.sql;
@@ -433,17 +453,19 @@ export default {
           where = where ? `${where} AND ${extra}` : `WHERE ${extra}`;
         }
 
-        const rangeSel = hasRange    ? ', "histogram_min", "histogram_max"' : '';
-        const dtypeSel = hasDtype    ? ', "dtype"'                          : '';
-        const nanSel   = hasNanCount ? ', "histogram_nan_count"'           : '';
-        const result   = await ctx.query(
-          `SELECT ${geFn()}, "histogram_counts"${rangeSel}${dtypeSel}${nanSel}
+        const rangeSel  = hasRange       ? ', "histogram_min", "histogram_max"' : '';
+        const dtypeSel  = hasDtype       ? ', "dtype"'                          : '';
+        const nanSel    = hasNanCount    ? ', "histogram_nan_count"'            : '';
+        const nodataSel = hasNodataCount ? ', "nodata_count"'                   : '';
+        const result    = await ctx.query(
+          `SELECT ${geFn()}, "histogram_counts"${rangeSel}${dtypeSel}${nanSel}${nodataSel}
            FROM ${srcTable} ${where}
            QUALIFY ROW_NUMBER() OVER (PARTITION BY __group__ ORDER BY random()) <= ${ctrl.samplesPerGroup}`
         );
         const rows = result.toArray();
 
         const records = [];
+        const ndAccum = {};
         for (const row of rows) {
           const kind = hasDtype ? dtypeKind(row.dtype) : 'uint';
           if (!kind) continue;
@@ -451,6 +473,16 @@ export default {
           if (!counts?.length) continue;
           const total = histTotal(counts);
           const nanCount = hasNanCount ? Number(row.histogram_nan_count ?? 0) : 0;
+          if (hasNodataCount) {
+            const nodataCount = Number(row.nodata_count ?? 0);
+            const denom = total + nanCount + nodataCount;
+            if (denom > 0) {
+              const g = String(row.__group__);
+              const entry = (ndAccum[g] ??= { sum: 0, count: 0 });
+              entry.sum += nodataCount / denom;
+              entry.count += 1;
+            }
+          }
           if (total <= 0 && nanCount <= 0) continue; // no pixels at all - nothing to show, even as NaN
 
           const aMin  = hasRange ? Number(row.histogram_min) : 0;
@@ -462,6 +494,9 @@ export default {
           records.push({ kind, group: String(row.__group__), counts, total, aMin, aMax, nMin, nMax, nanCount });
         }
         kindData = accumulateGroupHistograms(records);
+        nodataByGroup = hasNodataCount
+          ? Object.fromEntries(Object.entries(ndAccum).map(([g, { sum, count }]) => [g, sum / count]))
+          : null;
 
         const rowsPerGroup = {};
         for (const r of rows) {
@@ -719,25 +754,37 @@ export default {
 
       const renderPanels = () => { for (const kind of presentKinds) renderPanel(kind); };
 
-      const updateNanWarning = () => {
-        if (!nanWarning || !kindData) return;
-        const pct = g => {
-          let nanSum = 0, count = 0;
-          for (const kd of Object.values(kindData)) { if (kd[g]) { nanSum += kd[g].nanSum; count += kd[g].count; } }
-          return count ? nanSum / count : 0;
-        };
-        const groups = [...new Set(Object.values(kindData).flatMap(kd => Object.keys(kd)))];
-        const withNan = groups.filter(g => pct(g) > 0);
-        if (!withNan.length) { nanWarning.style.display = 'none'; return; }
-        const parts = withNan.map(g => {
-          const label = ctx.groupLabel ? ctx.groupLabel(g) : g;
-          return groups.length > 1 ? `${label}: ${(pct(g) * 100).toFixed(2)}%` : `${(pct(g) * 100).toFixed(2)}%`;
-        });
-        nanWarning.querySelector('div').innerHTML = `NaN pixels detected${groups.length > 1 ? '' : ` (${parts[0]})`}${groups.length > 1 ? ': ' + parts.join(', ') : ''}.`;
-        nanWarning.style.display = '';
+      const setWarningBanner = (el, text) => {
+        if (!el) return;
+        if (!text) { el.style.display = 'none'; return; }
+        el.querySelector('div').textContent = text;
+        el.style.display = '';
       };
 
-      const draw = async () => { await fetchAndAccumulate(); updateNanWarning(); renderPanels(); };
+      const labelFor = g => (ctx.groupLabel ? ctx.groupLabel(g) : g);
+
+      const updateExclusionWarnings = () => {
+        if (nanWarning && kindData) {
+          const groups = [...new Set(Object.values(kindData).flatMap(kd => Object.keys(kd)))];
+          const nanByGroup = {};
+          for (const g of groups) {
+            let nanSum = 0, count = 0;
+            for (const kd of Object.values(kindData)) {
+              if (kd[g]) { nanSum += kd[g].nanSum; count += kd[g].count; }
+            }
+            nanByGroup[g] = count ? nanSum / count : 0;
+          }
+          setWarningBanner(nanWarning, formatPixelWarning('NaN pixels detected', nanByGroup, labelFor));
+        }
+        if (nodataWarning && nodataByGroup) {
+          setWarningBanner(
+            nodataWarning,
+            formatPixelWarning('Nodata pixels excluded from histograms', nodataByGroup, labelFor),
+          );
+        }
+      };
+
+      const draw = async () => { await fetchAndAccumulate(); updateExclusionWarnings(); renderPanels(); };
 
       // Per-panel mode toggles re-render only their panel; spread and group controls re-render all.
       for (const kind of presentKinds)

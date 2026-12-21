@@ -292,7 +292,7 @@ Or drag a `.parquet` file into [pixelpatrol.app/viewer/](https://pixelpatrol.app
 <ul style="font-size:0.9rem;line-height:1.6">
 <li><strong>Laplacian variance:</strong> high-frequency content — drops with blur, rises with sharpness or noise (inflated by clipping).</li>
 <li><strong>Spectral slope:</strong> power-spectrum slope (typically −2 to −4) — more negative = blurrier, closer to 0 = noisier (NaN below 32×32 px).</li>
-<li><strong>Dark clipping fraction:</strong> share of pixels at dtype minimum (e.g. 0 for unsigned int) — flags dark background, underexposure, or nodata.</li>
+<li><strong>Dark clipping fraction:</strong> share of pixels at dtype minimum (e.g. 0 for unsigned int) — flags dark background or underexposure.</li>
 <li><strong>Bright clipping fraction:</strong> share of pixels at dtype maximum (e.g. 255 / 65535) — flags sensor saturation. Sub-dtype ceilings (like 12-bit 4095 in <code>uint16</code>) trigger a separate warning.</li>
 </ul>
 

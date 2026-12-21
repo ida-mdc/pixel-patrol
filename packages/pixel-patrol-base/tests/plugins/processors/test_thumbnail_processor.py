@@ -380,6 +380,30 @@ def test_nan_handling(proc):
         _run(proc, data, "YX")
 
 
+def test_nodata_ignored_for_normalization(proc):
+    """Declared nodata fill values (e.g. 9.97e36) must not stretch thumbnail contrast."""
+    data = np.full((64, 64), 100.0, dtype=np.float32)
+    data[:, :32] = np.float32(9.97e36)
+    rec = record_from(data, {"dim_order": "YX", "nodata_value": float(np.float32(9.97e36))})
+    row = proc.run_chunk(rec)
+    row.update({"dim_y": 0, "dim_x": 0, "size_Y": 64, "size_X": 64})
+    res = _aggregate(proc, [row])
+    assert res["thumbnail_norm_min"] == 0.0
+    assert res["thumbnail_norm_max"] == pytest.approx(100.0)
+    arr = np.array(_decode_thumbnail(res["thumbnail"]))[:, :, 0]
+    assert arr[32, 16] == 0
+    assert arr[32, 48] == 255
+
+    # All-nodata image yields a black thumbnail with zero warnings.
+    all_nd = record_from(np.full((32, 32), -32768, dtype=np.int16), {"dim_order": "YX", "nodata_value": -32768})
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        row2 = proc.run_chunk(all_nd)
+        row2.update({"dim_y": 0, "dim_x": 0, "size_Y": 32, "size_X": 32})
+        res2 = _aggregate(proc, [row2])
+    assert res2["thumbnail_norm_min"] == 0.0 and res2["thumbnail_norm_max"] == 0.0
+
+
 # ---------------------------------------------------------------------------
 # Multi-chunk assembly
 # ---------------------------------------------------------------------------
