@@ -1,4 +1,4 @@
-import { sortLabelIds, buildControlsContainer, buildToggle } from './shared.js';
+import { sortLabelIds, buildControlsContainer, buildToggle, integerTicks, keepIntegerTicksOnZoom } from './shared.js';
 
 // The heatmap is shown by default instead of bars from this many groups with label data,
 // and this many label IDs, once there are more bars (groups × label IDs) than can be compared.
@@ -63,6 +63,15 @@ function groupsWithData(ctx, data) {
   return ctx.groups.filter((g) => data.totals.has(String(g)));
 }
 
+// Highest number of masks containing a single label ID in any group.
+function maxPresenceCount(data) {
+  let max = 0;
+  for (const counts of data.frequencies.values()) {
+    for (const count of counts.values()) max = Math.max(max, count);
+  }
+  return max;
+}
+
 // Whether the heatmap is the default view for this data.
 function prefersHeatmap(ctx, data) {
   const groups = groupsWithData(ctx, data).length;
@@ -92,6 +101,7 @@ function buildLayout(ctx, data, relative, mini = false) {
       title: mini ? '' : relative ? 'Percentage of masks' : 'Number of masks',
       rangemode: 'tozero',
       tickformat: relative ? '.0%' : 'd',
+      ...(relative ? {} : integerTicks(maxPresenceCount(data))),
       showticklabels: !mini,
       ...(relative ? { range: [0, 1] } : {}),
     },
@@ -150,7 +160,8 @@ function renderPresence(container, ctx, data, relative, heatmap) {
   if (heatmap) {
     ctx.plot.append(container, buildHeatmapTraces(ctx, data, relative), buildHeatmapLayout(ctx, data));
   } else {
-    ctx.plot.append(container, buildTraces(ctx, data, relative), buildLayout(ctx, data, relative));
+    const plot = ctx.plot.append(container, buildTraces(ctx, data, relative), buildLayout(ctx, data, relative));
+    if (!relative) keepIntegerTicksOnZoom(plot, ['yaxis']);
   }
 }
 

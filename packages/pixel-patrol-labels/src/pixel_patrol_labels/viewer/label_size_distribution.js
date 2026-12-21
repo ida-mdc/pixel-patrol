@@ -5,6 +5,8 @@ import {
   buildControlsContainer,
   buildToggle,
   querySizeUnit,
+  integerTicks,
+  keepIntegerTicksOnZoom,
 } from './shared.js';
 
 const MAX_BINS = 100;
@@ -102,8 +104,13 @@ function buildTraces(ctx, histogram, logarithmic) {
   });
 }
 
+// Highest number of labels in any bin of any group.
+function maxFrequency(histogram) {
+  return histogram.rows.reduce((max, r) => Math.max(max, Number(r.frequency)), 0);
+}
+
 // Shared layout for the full plot and the overview tile.
-function buildLayout(ctx, logarithmic, { mini = false, unit } = {}) {
+function buildLayout(ctx, logarithmic, { mini = false, unit, maxCount } = {}) {
   const legend = !mini && ctx.groups.length > 1;
   const ticks = mini ? { tickmode: 'auto', nticks: 4 } : logarithmic ? { dtick: 'D2' } : { nticks: 8 };
   return {
@@ -113,7 +120,13 @@ function buildLayout(ctx, logarithmic, { mini = false, unit } = {}) {
       tickformat: '~s',
       ...ticks,
     },
-    yaxis: { title: mini ? '' : 'Number of labels', rangemode: 'tozero', tickformat: 'd', showticklabels: !mini },
+    yaxis: {
+      title: mini ? '' : 'Number of labels',
+      rangemode: 'tozero',
+      tickformat: 'd',
+      ...integerTicks(maxCount),
+      showticklabels: !mini,
+    },
     showlegend: legend,
     ...(legend ? { legend: ctx.plot.plotlyLegendConfig } : {}),
     ...(mini ? {} : { title: { text: 'Global Label Size Distribution' }, height: 420 }),
@@ -192,7 +205,7 @@ export default {
     }
 
     const histogram = await queryHistogram(ctx, stats, true);
-    ctx.plot.appendMini(container, buildTraces(ctx, histogram, true), buildLayout(ctx, true, { mini: true }));
+    ctx.plot.appendMini(container, buildTraces(ctx, histogram, true), buildLayout(ctx, true, { mini: true, maxCount: maxFrequency(histogram) }));
     return true;
   },
 
@@ -246,7 +259,9 @@ export default {
           if (histogramCache.size > HISTOGRAM_CACHE_SIZE) histogramCache.delete(histogramCache.keys().next().value);
         }
 
-        ctx.plot.append(plotRoot, buildTraces(ctx, histogramCache.get(key), logarithmic), buildLayout(ctx, logarithmic, { unit }));
+        const histogram = histogramCache.get(key);
+        keepIntegerTicksOnZoom(ctx.plot.append(plotRoot, buildTraces(ctx, histogram, logarithmic),
+          buildLayout(ctx, logarithmic, { unit, maxCount: maxFrequency(histogram) })), ['yaxis']);
       } catch (error) {
         console.error('Label size distribution:', error);
         plotRoot.innerHTML = '<div class="no-data">Could not calculate label size distribution.</div>';

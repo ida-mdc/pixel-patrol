@@ -1,4 +1,4 @@
-import { queryLabelIds, buildLabelIdSelector, filteredLabelCountExpr } from './shared.js';
+import { queryLabelIds, buildLabelIdSelector, filteredLabelCountExpr, integerTicks, keepIntegerTicksOnZoom } from './shared.js';
 
 // Label count frequencies per group, counting only the IDs that are not excluded.
 async function queryLabelCounts(ctx, excludedIds = []) {
@@ -17,14 +17,15 @@ async function queryLabelCounts(ctx, excludedIds = []) {
 
 // Min/max label count and total number of masks from the aggregated frequencies.
 function getStats(rows) {
-  let min = Infinity, max = -Infinity, total = 0;
+  let min = Infinity, max = -Infinity, total = 0, maxFrequency = 0;
   for (const r of rows) {
     const count = Number(r.label_count);
     min = Math.min(min, count);
     max = Math.max(max, count);
     total += Number(r.frequency);
+    maxFrequency = Math.max(maxFrequency, Number(r.frequency));
   }
-  return { min, max, total };
+  return { min, max, total, maxFrequency };
 }
 
 // One bar trace per group; groups without any masks are dropped.
@@ -47,33 +48,9 @@ function buildTraces(ctx, rows) {
   }] : []);
 }
 
-// Integer tick labels; Plotly recalculates the spacing on zoom.
-function integerAxis(title) {
-  return { title, tickformat: 'd', tickmode: 'auto', nticks: 10 };
-}
-
-// Switch to whole-number ticks when zoomed in to a few values. Ticks are reset before
-// a double-click reset; otherwise Plotly would briefly draw one tick per value.
-function keepIntegerTicksOnZoom(plot) {
-  plot.on('plotly_doubleclick', () => {
-    Plotly.relayout(plot, { 'xaxis.tickmode': 'auto', 'yaxis.tickmode': 'auto' });
-  });
-
-  plot.on('plotly_relayout', event => {
-    const update = {};
-    for (const axis of ['xaxis', 'yaxis']) {
-      if (!(`${axis}.range[0]` in event || `${axis}.autorange` in event)) continue;
-
-      const [start, end] = plot.layout[axis].range;
-      const tickmode = end - start <= 10 ? 'linear' : 'auto';
-      if (plot.layout[axis].tickmode === tickmode) continue;
-
-      Object.assign(update, tickmode === 'linear'
-        ? { [`${axis}.tickmode`]: 'linear', [`${axis}.tick0`]: 0, [`${axis}.dtick`]: 1 }
-        : { [`${axis}.tickmode`]: 'auto' });
-    }
-    if (Object.keys(update).length) Plotly.relayout(plot, update);
-  });
+// Integer tick labels, one per whole number for small ranges; Plotly recalculates the spacing on zoom.
+function integerAxis(title, range) {
+  return { title, tickformat: 'd', nticks: 10, ...integerTicks(range) };
 }
 
 function invariantHeaders(ctx) {
@@ -94,12 +71,16 @@ function invariantRows(ctx, rows, stats) {
 }
 
 // Shared layout for the full plot and the overview tile.
-function buildLayout(ctx, mini = false) {
+function buildLayout(ctx, stats, mini = false) {
   const legend = !mini && ctx.groups.length > 1;
   return {
     barmode: 'group',
-    xaxis: integerAxis(mini ? 'Label count' : 'Number of distinct label IDs'),
-    yaxis: { ...integerAxis(mini ? '' : 'Number of masks'), rangemode: 'tozero', showticklabels: !mini },
+    xaxis: integerAxis(mini ? 'Label count' : 'Number of distinct label IDs', stats.max - stats.min),
+    yaxis: {
+      ...integerAxis(mini ? '' : 'Number of masks', stats.maxFrequency),
+      rangemode: 'tozero',
+      showticklabels: !mini,
+    },
     showlegend: legend,
     ...(legend ? { legend: ctx.plot.plotlyLegendConfig } : {}),
     ...(mini ? {} : { title: { text: 'Label Count Distribution' }, height: 420 }),
@@ -123,7 +104,7 @@ function renderDistribution(container, ctx, rows) {
     return;
   }
 
-  keepIntegerTicksOnZoom(ctx.plot.append(container, buildTraces(ctx, rows), buildLayout(ctx)));
+  keepIntegerTicksOnZoom(ctx.plot.append(container, buildTraces(ctx, rows), buildLayout(ctx, stats)), ['xaxis', 'yaxis']);
 }
 
 export default {
@@ -168,7 +149,7 @@ export default {
     if (stats.min === stats.max) {
       ctx.plot.tilePreviewTable(container, invariantHeaders(ctx), invariantRows(ctx, rows, stats));
     } else {
-      ctx.plot.appendMini(container, buildTraces(ctx, rows), buildLayout(ctx, true));
+      ctx.plot.appendMini(container, buildTraces(ctx, rows), buildLayout(ctx, stats, true));
     }
     return true;
   },

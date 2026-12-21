@@ -80,6 +80,37 @@ export function buildControlsContainer(container) {
   return controls;
 }
 
+// Up to this count, a count axis gets one tick per whole number; auto ticks would
+// otherwise fall between integers and repeat labels after rounding (1, 1, 2, 2).
+const MAX_LINEAR_TICK_COUNT = 10;
+
+// Tick spacing for an axis of whole-number counts up to maxCount.
+export function integerTicks(maxCount) {
+  return maxCount <= MAX_LINEAR_TICK_COUNT ? { tickmode: 'linear', tick0: 0, dtick: 1 } : { tickmode: 'auto' };
+}
+
+// Switch the given count axes to whole-number ticks when zoomed in to a few values. Ticks are
+// reset before a double-click reset; otherwise Plotly would briefly draw one tick per value.
+export function keepIntegerTicksOnZoom(plot, axes) {
+  plot.on('plotly_doubleclick', () => {
+    Plotly.relayout(plot, Object.fromEntries(axes.map(axis => [`${axis}.tickmode`, 'auto'])));
+  });
+
+  plot.on('plotly_relayout', event => {
+    const update = {};
+    for (const axis of axes) {
+      if (!(`${axis}.range[0]` in event || `${axis}.autorange` in event)) continue;
+
+      const [start, end] = plot.layout[axis].range;
+      const ticks = integerTicks(end - start);
+      if (plot.layout[axis].tickmode === ticks.tickmode) continue;
+
+      for (const [key, value] of Object.entries(ticks)) update[`${axis}.${key}`] = value;
+    }
+    if (Object.keys(update).length) Plotly.relayout(plot, update);
+  });
+}
+
 // Labeled switch ("left ◯ right"); returns its checkbox input.
 export function buildToggle(container, { leftLabel, rightLabel, checked = false }) {
   const wrap = document.createElement('div');
