@@ -21,14 +21,6 @@ tiny images trigger chunking - starves the worker process below its own baseline
 footprint and gets it killed by Dask's memory monitor. Reusing one client with a real
 `memory_limit` sidesteps that, and 2 workers means these tests also exercise cross-worker
 behaviour that a max_workers=1 cluster never would.
-
-Reusing a client across calls has its own known flakiness: build_records_df() scatters
-the loader/processors fresh on every call and doesn't wait for the previous call's
-scattered keys to finish being released, so back-to-back calls can occasionally race
-("Key lost during replication" / "lost dependencies") and a task gets spuriously
-cancelled. `_build` and `_process` below retry on that specific failure signature so the
-suite isn't flaky; the race itself is a separate, real latent issue in the reused-client
-path (tracked separately), not something these tests are responsible for fixing.
 """
 from __future__ import annotations
 
@@ -52,8 +44,6 @@ from pixel_patrol_base.plugins.processors.thumbnail_processor import ThumbnailPr
 
 PROCESSORS = [BasicMetricsProcessor(), HistogramProcessor(), ThumbnailProcessor()]
 
-_RETRIES = 3
-
 
 @pytest.fixture(scope="module")
 def shared_client():
@@ -66,23 +56,14 @@ def shared_client():
 
 
 def _build(dirs, config, base_dir, **kwargs):
-    """build_records_df, retrying past the reused-client scatter race (see module docstring)."""
-    df, stats = None, {"n_images_failed": 1}
-    for _ in range(_RETRIES):
-        df, stats = build_records_df(dirs, loader=TifffileLoader(), processors=PROCESSORS,
-                                      config=config, base_dir=base_dir, **kwargs)
-        if stats.get("n_images_failed", 0) == 0:
-            return df, stats
-    return df, stats
+    return build_records_df(
+        dirs, loader=TifffileLoader(), processors=PROCESSORS,
+        config=config, base_dir=base_dir, **kwargs,
+    )
 
 
 def _process(proj: Project, config: ProcessingConfig) -> None:
-    """proj.process_records, retrying past the reused-client scatter race (see module docstring)."""
-    for attempt in range(_RETRIES):
-        proj.process_records(config)
-        if pl.read_parquet(proj.output_path).height > 0:
-            return
-    raise AssertionError("process_records produced an empty result after retries")
+    proj.process_records(config)
 
 
 # ── Oracles: independent of pipeline aggregation code ───────────────────────
@@ -514,3 +495,22 @@ def test_part_paths_lists_every_part_written(shared_client, tmp_path: Path):
     written = save_parquet_from_parts(sorted(on_disk), out, ProjectMetadata(project_name="t"))
     expected = sum(pl.read_parquet(p).height for p in sorted(on_disk))
     assert written == expected == pl.read_parquet(out).height
+
+
+def test_back_to_back_calls_on_reused_client_do_not_drop_images(shared_client, tmp_path: Path):
+    """Regression test for #256: tight-loop calls on a reused Dask client must not race on scattered keys."""
+    images = tmp_path / "images"
+    images.mkdir()
+    for i in range(2):
+        tifffile.imwrite(
+            images / f"img_{i}.tif",
+            np.full((16, 16), i + 1, dtype=np.uint8),
+            photometric="minisblack",
+        )
+
+    config = ProcessingConfig()
+    for run in range(10):
+        df, stats = _build([images], config, images)
+        assert stats["n_images_failed"] == 0, f"run {run} failed: {stats.get('failed_files')}"
+        assert stats["n_images_processed"] == 2
+        assert df is not None and df.height == 2
