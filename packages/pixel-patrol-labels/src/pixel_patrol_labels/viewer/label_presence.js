@@ -1,5 +1,12 @@
 import { sortLabelIds, buildControlsContainer, buildToggle } from './shared.js';
 
+// The heatmap is shown by default instead of bars from this many groups with label data,
+// and this many label IDs, once there are more bars (groups × label IDs) than can be compared.
+const MIN_HEATMAP_GROUPS = 4;
+const MIN_HEATMAP_IDS = 4;
+const MAX_BARS = 50;
+const HEATMAP_COLORSCALE = [[0, '#ffffff'], [1, '#2171b5']];
+
 // Per group: number of masks with label data and, per label ID, how many of them contain it.
 async function queryLabelPresence(ctx) {
   const { andWhere, groupExpr } = ctx.sql;
@@ -44,13 +51,28 @@ function prepareData(rows) {
   return { ids: sortLabelIds([...ids]), totals, frequencies };
 }
 
+// Mask count of one label ID in one group, or its fraction of the group's masks.
+function presenceValue(data, id, g, relative) {
+  const count = data.frequencies.get(String(g))?.get(id) ?? 0;
+  const total = data.totals.get(String(g)) ?? 0;
+  return relative ? (total > 0 ? count / total : 0) : count;
+}
+
+// Groups with label data, in plot order.
+function groupsWithData(ctx, data) {
+  return ctx.groups.filter((g) => data.totals.has(String(g)));
+}
+
+// Whether the heatmap is the default view for this data.
+function prefersHeatmap(ctx, data) {
+  const groups = groupsWithData(ctx, data).length;
+  const ids = data.ids.length;
+  return groups >= MIN_HEATMAP_GROUPS && ids >= MIN_HEATMAP_IDS && groups * ids > MAX_BARS;
+}
+
 // One bar trace per group with label data; values are mask counts or fractions of masks.
 function buildTraces(ctx, data, relative, mini = false) {
-  const traces = ctx.plot.groupedBarTraces(data.ids, (id, g) => {
-    const count = data.frequencies.get(String(g))?.get(id) ?? 0;
-    const total = data.totals.get(String(g)) ?? 0;
-    return relative ? (total > 0 ? count / total : 0) : count;
-  }, { mini });
+  const traces = ctx.plot.groupedBarTraces(data.ids, (id, g) => presenceValue(data, id, g, relative), { mini });
 
   const hovertemplate = 'Label ID: %{x}<br>' +
     (relative ? 'Presence: %{y:.1%}' : 'Number of masks: %{y:d}') + '<extra>%{fullData.name}</extra>';
@@ -79,8 +101,44 @@ function buildLayout(ctx, data, relative, mini = false) {
   };
 }
 
-// Grouped bar chart of label presence, or a message when there is nothing to plot.
-function renderPresence(container, ctx, data, relative) {
+// One heatmap trace: a row per group with label data, a column per label ID.
+function buildHeatmapTraces(ctx, data, relative, mini = false) {
+  const groups = groupsWithData(ctx, data);
+  const z = groups.map((g) => data.ids.map((id) => presenceValue(data, id, g, relative)));
+  const customdata = groups.map((g) => data.ids.map(() => data.totals.get(String(g))));
+  const value = relative ? 'Presence: %{z:.1%}' : 'Number of masks: %{z:d} of %{customdata}';
+  return [{
+    type: 'heatmap',
+    x: data.ids,
+    y: groups.map((g) => ctx.groupLabel(g)),
+    z,
+    customdata,
+    colorscale: HEATMAP_COLORSCALE,
+    zmin: 0,
+    ...(relative ? { zmax: 1 } : {}),
+    ...(mini ? {} : { xgap: 1, ygap: 1 }),
+    showscale: !mini,
+    colorbar: { tickformat: relative ? '.0%' : 'd' },
+    ...(mini
+      ? { hoverinfo: 'skip' }
+      : { hovertemplate: `Group: %{y}<br>Label ID: %{x}<br>${value}<extra></extra>` }),
+  }];
+}
+
+// Layout for the heatmap; the first group is shown on top.
+function buildHeatmapLayout(ctx, data, mini = false) {
+  return {
+    xaxis: { title: mini ? '' : 'Label ID', type: 'category', showticklabels: !mini },
+    yaxis: { type: 'category', autorange: 'reversed', showticklabels: !mini },
+    ...(mini ? {} : {
+      title: { text: 'Label Presence' },
+      height: Math.max(300, 140 + groupsWithData(ctx, data).length * 28),
+    }),
+  };
+}
+
+// Grouped bar chart or heatmap of label presence, or a message when there is nothing to plot.
+function renderPresence(container, ctx, data, relative, heatmap) {
   if (!data.totals.size) {
     container.innerHTML = '<div class="no-data">No label data available.</div>';
     return;
@@ -89,7 +147,11 @@ function renderPresence(container, ctx, data, relative) {
     container.innerHTML = '<div class="no-data">No label IDs present.</div>';
     return;
   }
-  ctx.plot.append(container, buildTraces(ctx, data, relative), buildLayout(ctx, data, relative));
+  if (heatmap) {
+    ctx.plot.append(container, buildHeatmapTraces(ctx, data, relative), buildHeatmapLayout(ctx, data));
+  } else {
+    ctx.plot.append(container, buildTraces(ctx, data, relative), buildLayout(ctx, data, relative));
+  }
 }
 
 export default {
@@ -106,6 +168,8 @@ export default {
     '',
     '- **Absolute presence** – number of masks containing the ID.',
     '- **Relative presence** – percentage of masks per group containing the ID, including masks without labels.',
+    `- **Heatmap** – one row per group, one column per ID; shown by default (relative) from ` +
+      `${MIN_HEATMAP_GROUPS} groups and ${MIN_HEATMAP_IDS} IDs on, once there are more than ${MAX_BARS} bars.`,
     '',
     'Percentages do not sum to 100%, since a mask can contain several IDs. IDs absent from a group are shown as zero.',
   ].join('\n'),
@@ -127,21 +191,32 @@ export default {
     const data = prepareData(await queryLabelPresence(ctx));
     if (!data.ids.length) return false;
 
-    ctx.plot.appendMini(container, buildTraces(ctx, data, false, true), buildLayout(ctx, data, false, true));
+    if (prefersHeatmap(ctx, data)) {
+      ctx.plot.appendMini(container, buildHeatmapTraces(ctx, data, true, true), buildHeatmapLayout(ctx, data, true));
+    } else {
+      ctx.plot.appendMini(container, buildTraces(ctx, data, false, true), buildLayout(ctx, data, false, true));
+    }
     return true;
   },
 
   async render(container, ctx) {
     const data = prepareData(await queryLabelPresence(ctx));
     if (!data.totals.size || !data.ids.length) {
-      renderPresence(container, ctx, data, true);
+      renderPresence(container, ctx, data, true, false);
       return;
     }
 
-    const relativeToggle = buildToggle(buildControlsContainer(container), {
+    const heatmap = prefersHeatmap(ctx, data);
+    const controls = buildControlsContainer(container);
+    const relativeToggle = buildToggle(controls, {
       leftLabel: 'Absolute presence',
       rightLabel: 'Relative presence',
-      checked: false,
+      checked: heatmap,
+    });
+    const heatmapToggle = buildToggle(controls, {
+      leftLabel: 'Bars',
+      rightLabel: 'Heatmap',
+      checked: heatmap,
     });
 
     const plotRoot = document.createElement('div');
@@ -153,10 +228,11 @@ export default {
         Plotly.purge(plot);
       }
       plotRoot.replaceChildren();
-      renderPresence(plotRoot, ctx, data, relativeToggle.checked);
+      renderPresence(plotRoot, ctx, data, relativeToggle.checked, heatmapToggle.checked);
     }
 
     relativeToggle.addEventListener('change', draw);
+    heatmapToggle.addEventListener('change', draw);
     draw();
   },
 };
