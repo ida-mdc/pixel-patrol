@@ -440,10 +440,11 @@ def _histogram_counts(arr: np.ndarray, s_min: float, s_max: float, ctx: Optional
     if arr.dtype == np.uint8 and B == 256 and s_min == 0.0 and s_max == 256.0:
         return np.bincount(arr.ravel(), minlength=B).astype(np.int64, copy=False)
     h = np.zeros(B, dtype=np.int64)
+    bin_dtype = np.float64 if arr.dtype.itemsize > 4 else np.float32
     if ctx is not None and ctx.finite is not None:
-        finite = ctx.finite.astype(np.float32, copy=False)
+        finite = ctx.finite.astype(bin_dtype, copy=False)
     else:
-        flat = arr.ravel().astype(np.float32, copy=False)
+        flat = arr.ravel().astype(bin_dtype, copy=False)
         skip_filter = ctx is not None and ctx.nan_count == 0 and arr.dtype.itemsize <= 4
         finite = flat if (not np.issubdtype(arr.dtype, np.floating) or skip_filter) else flat[np.isfinite(flat)]
     if s_min < s_max:

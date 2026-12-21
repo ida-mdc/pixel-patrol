@@ -738,3 +738,13 @@ def test_nodata_out_of_range_and_nan_nodata_safe(proc, quality_proc):
     b2 = proc.run_chunk(record_from(f32, {"dim_order": "YX", "nodata_value": float("nan")}))
     assert b2["finite_pixel_count"] == 3 and b2["nan_fraction"] == pytest.approx(0.25)
 
+
+def test_histogram_float64_above_float32_max(proc, hist_proc):
+    """float64 values > float32.max are binned instead of overflowing to Inf."""
+    arr = np.array([[1e40, 2e40], [3e40, np.nan]], dtype=np.float64)
+    rec = record_from(arr, {"dim_order": "YX"})
+    b = proc.run_chunk(rec)
+    h = hist_proc.run_chunk(replace(rec, features=b))
+    assert h["histogram_counts"].sum() == 3
+    assert h["histogram_nan_count"] == 1
+
