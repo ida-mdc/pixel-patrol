@@ -140,3 +140,33 @@ def test_processor_on_2d_image_gives_hand_computed_profiles(tmp_path: Path) -> N
     # rows: (1+2+3)/3, (4+5+6)/3
     assert global_row["y_profile_mean"] == pytest.approx([2.0, 5.0]), global_row["y_profile_mean"]
     assert slice_rows.height == 0, ("a 2D image has nothing to slice", slice_rows.height)
+
+
+@pytest.mark.parametrize("mb_per_worker, n_chunks", [(0.4, 140), (0.8, 84), (3.0, 21), (1000.0, 1)])
+def test_processor_gives_same_profiles_for_different_chunk_sizes(
+    tmp_path: Path, mb_per_worker: float, n_chunks: int
+) -> None:
+    rng = np.random.default_rng(seed=0)
+    tilt_series = rng.normal(loc=100, scale=10, size=(7, 251, 503)).astype(np.float32)
+    tilt_series[rng.random(tilt_series.shape) < 0.01] = np.nan
+    tilt_series[rng.random(tilt_series.shape) < 0.01] = np.inf
+    tilt_series[:, :, 5] = np.nan  # a column without any finite pixel
+    write_mrc_stack(tmp_path / "tilt.st", tilt_series)
+
+    config = ProcessingConfig(mb_per_worker=mb_per_worker)
+    specs = _compute_memory_chunk_specs(
+        tmp_path / "tilt.st", "AYX", tilt_series.shape, tilt_series.dtype, _task_budget_mb(config), config.slice_size
+    )
+    assert len(specs or [None]) == n_chunks, ("unexpected number of chunks", mb_per_worker, specs)
+
+    df, _ = build_records_df([tmp_path], loader=MrcLoader(), processors=[AxisProfileProcessor()], config=config)
+    global_row = df.filter(pl.col("obs_level") == 0).row(0, named=True)
+
+    finite = np.isfinite(tilt_series)
+    summed = np.where(finite, tilt_series, 0).astype(np.float64)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        expected_x = summed.sum(axis=(0, 1)) / finite.sum(axis=(0, 1))
+        expected_y = summed.sum(axis=(0, 2)) / finite.sum(axis=(0, 2))
+    assert np.isnan(expected_x[5]), "test setup: column 5 should have no finite pixel"
+    assert global_row["x_profile_mean"] == pytest.approx(expected_x, rel=1e-5, nan_ok=True), mb_per_worker
+    assert global_row["y_profile_mean"] == pytest.approx(expected_y, rel=1e-5, nan_ok=True), mb_per_worker
