@@ -12,9 +12,11 @@ from pixel_patrol_base.core.specs import RecordSpec
 
 PROFILE_AXES = ("X", "Y")
 SIMPLIFIED_CURVE_POINTS = 96
-
-def get_profile_column(axis: str) -> str:
-    return f"{axis.lower()}_profile_mean"
+# stored columns per axis: simplified values, x of each value, median of the full profile
+STORED_COLUMNS = {
+    "X": ("x_profile_columns_mean", "x_profile_columns_index", "x_profile_overall_median"),
+    "Y": ("y_profile_rows_mean", "y_profile_rows_index", "y_profile_overall_median"),
+}
 
 
 def get_profile_sum_key(axis: str) -> str:
@@ -185,17 +187,41 @@ class AxisProfileProcessor:
     OUTPUT = "features"
 
     OUTPUT_SCHEMA: dict[str, Any] = {
-        get_profile_column("X"): np.ndarray,  # x_profile_mean
-        get_profile_column("Y"): np.ndarray,  # y_profile_mean
+        "x_profile_columns_mean": np.ndarray,
+        "x_profile_columns_index": np.ndarray,
+        "x_profile_overall_median": float,
+        "y_profile_rows_mean": np.ndarray,
+        "y_profile_rows_index": np.ndarray,
+        "y_profile_overall_median": float,
     }
     OUTPUT_SCHEMA_DESCRIPTIONS: dict[str, str] = {
-        get_profile_column("X"): (
+        "x_profile_columns_mean": (
             "Mean intensity of every column (one value per X coordinate), averaged over Y and all other dimensions "
-            "(NaN/Inf ignored). Dead or hot columns show up as dips or spikes. Only per image, not per slice."
+            "(NaN/Inf ignored). Dead or hot columns show up as dips or spikes. Only per image, not per slice. "
+            f"Profiles with more than {SIMPLIFIED_CURVE_POINTS} values are simplified; the X coordinate of each "
+            "stored value is then in x_profile_columns_index."
         ),
-        get_profile_column("Y"): (
+        "x_profile_columns_index": (
+            "X coordinate of each value in x_profile_columns_mean. Empty if the profile has at most "
+            f"{SIMPLIFIED_CURVE_POINTS} values and is stored unchanged (coordinates 0, 1, 2, ...)."
+        ),
+        "x_profile_overall_median": (
+            "Median of the full (not simplified) X profile, NaN/Inf ignored. Used to show profiles relative to "
+            "the typical intensity of the image."
+        ),
+        "y_profile_rows_mean": (
             "Mean intensity of every row (one value per Y coordinate), averaged over X and all other dimensions "
-            "(NaN/Inf ignored). Dead or hot rows show up as dips or spikes. Only per image, not per slice."
+            "(NaN/Inf ignored). Dead or hot rows show up as dips or spikes. Only per image, not per slice. "
+            f"Profiles with more than {SIMPLIFIED_CURVE_POINTS} values are simplified; the Y coordinate of each "
+            "stored value is then in y_profile_rows_index."
+        ),
+        "y_profile_rows_index": (
+            "Y coordinate of each value in y_profile_rows_mean. Empty if the profile has at most "
+            f"{SIMPLIFIED_CURVE_POINTS} values and is stored unchanged (coordinates 0, 1, 2, ...)."
+        ),
+        "y_profile_overall_median": (
+            "Median of the full (not simplified) Y profile, NaN/Inf ignored. Used to show profiles relative to "
+            "the typical intensity of the image."
         ),
     }
     OUTPUT_SCHEMA_PATTERNS: list[tuple] = []
@@ -212,9 +238,8 @@ class AxisProfileProcessor:
         for axis in PROFILE_AXES:
             axis_idx = record.dim_order.index(axis)
             sums, counts = compute_axis_sums(arr, axis_idx)
-            row[get_profile_column(axis)] = (
-                None  # placeholder, gets filled by get_aggregation()
-            )
+            for column in STORED_COLUMNS[axis]:
+                row[column] = None  # placeholder, gets filled by get_aggregation()
             row[get_profile_sum_key(axis)] = sums
             row[get_profile_count_key(axis)] = counts
         return row
