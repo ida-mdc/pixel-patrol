@@ -1,5 +1,5 @@
 /**
- * Widget: row & column profiles (x_profile_mean / y_profile_mean from the axis-profile processor).
+ * Widget: row & column profiles (x_profile_columns_mean / y_profile_rows_mean from the axis-profile processor).
  *
  * A profile is the mean intensity of every column (X) or row (Y) of an image, averaged over all other
  * dimensions. Dead or hot sensor lines show up as dips or spikes. Up to MAX_PROFILE_LINES images are drawn as one
@@ -8,8 +8,14 @@
  */
 
 const PROFILE_AXES = [
-  { axis: 'X', column: 'x_profile_mean', title: 'Column profile (X)', lineName: 'column' },
-  { axis: 'Y', column: 'y_profile_mean', title: 'Row profile (Y)', lineName: 'row' },
+  {
+    axis: 'X', column: 'x_profile_columns_mean', indexColumn: 'x_profile_columns_index', medianColumn: 'x_profile_overall_median',
+    title: 'Column profile (X)', lineName: 'column',
+  },
+  {
+    axis: 'Y', column: 'y_profile_rows_mean', indexColumn: 'y_profile_rows_index', medianColumn: 'y_profile_overall_median',
+    title: 'Row profile (Y)', lineName: 'row',
+  },
 ];
 const MAX_PROFILE_LINES = 50;
 const MAX_MINI_LINES = 20;
