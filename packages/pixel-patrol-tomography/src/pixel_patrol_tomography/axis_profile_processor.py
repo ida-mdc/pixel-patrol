@@ -11,7 +11,7 @@ from pixel_patrol_base.core.record import Record
 from pixel_patrol_base.core.specs import RecordSpec
 
 PROFILE_AXES = ("X", "Y")
-
+SIMPLIFIED_CURVE_POINTS = 96
 
 def get_profile_column(axis: str) -> str:
     return f"{axis.lower()}_profile_mean"
@@ -27,7 +27,9 @@ def get_profile_count_key(axis: str) -> str:
     return f"_{axis.lower()}_profile_count"
 
 
-def compute_axis_sums(arr: np.ndarray, axis_index: int) -> tuple[np.ndarray, np.ndarray]:
+def compute_axis_sums(
+    arr: np.ndarray, axis_index: int
+) -> tuple[np.ndarray, np.ndarray]:
     """Get an image (chunk) and calculate the sum and count of the finite pixels over all axes except axis_index."""
     other_axes = tuple(index for index in range(arr.ndim) if index != axis_index)
     if np.issubdtype(arr.dtype, np.floating):
@@ -37,8 +39,97 @@ def compute_axis_sums(arr: np.ndarray, axis_index: int) -> tuple[np.ndarray, np.
     else:
         sums = np.sum(arr, axis=other_axes, dtype=np.float64)
         # the number of pixels is determined by the array shape: total pixel count / dim_size
-        counts = np.full(shape=arr.shape[axis_index], fill_value=arr.size // arr.shape[axis_index], dtype=np.int64)
+        counts = np.full(
+            shape=arr.shape[axis_index],
+            fill_value=arr.size // arr.shape[axis_index],
+            dtype=np.int64,
+        )
     return sums, counts
+
+
+def find_edges_of_gaps(is_not_finite: np.ndarray) -> set[int]:
+    # keep the first and last point of each gap (run of consecutive non-finite points)
+    # 1 where non-finite, with a 0 on both sides so that gaps at the ends of the curve also have a start and an end
+    is_gap = np.concatenate(([0], is_not_finite.astype(int), [0]))
+    # positions where the value changes: alternately the start of a gap and the position after its end
+    gap_start_or_end = np.flatnonzero(np.diff(is_gap))
+    gap_starts = gap_start_or_end[0::2]
+    gap_ends = gap_start_or_end[1::2] - 1
+    gap_edges = set(gap_starts) | set(gap_ends)
+    return gap_edges
+
+
+def simplify_curve_to_n_points(values: np.ndarray, max_points: int = SIMPLIFIED_CURVE_POINTS) -> tuple[
+    np.ndarray[tuple[int], np.dtype[np.integer]],
+    np.ndarray[tuple[int], np.dtype[np.floating]],
+]:
+    """Simplify a curve, so that it has fewer values, thereby compressing it.
+
+    Uses the Ramer-Douglas-Peucker algorithm [1] with a set budget of points. This algorithm
+    works by iteratively finding the segment that has the worst deviation between straight line and
+    actual curve.
+
+    NaN/Inf values are not simplified: the point budget is used for the finite values only. The first and last point
+    of each run of non-finite values is kept additionally, so that gaps stay visible and keep their extent. This could
+    baloon the storage size for outlier cases (eg. when every other row is NaN or Inf), but this should be rare
+    in practice.
+
+    Returns a 1D int array with the x-positions of the simplified curve and
+    a 1D float array with the y-positions of it.
+
+    [1]: https://en.wikipedia.org/wiki/Ramer%E2%80%93Douglas%E2%80%93Peucker_algorithm
+    """
+    if len(values) <= max_points:
+        return np.arange(len(values)), values
+
+    is_finite = np.isfinite(values)
+    positions = np.flatnonzero(is_finite)  # x positions of the finite values
+    finite_values = values[positions]
+
+    def push_worst_point(start: int, stop: int) -> tuple[float, int, int, int] | None:
+        """Find the point that deviates the most from the segment connecting start and end points."""
+        if stop - start < 2:  # segment with two points not divisible
+            return None
+        # start and stop are indices into positions/finite_values, so the x-distance is not their difference
+        slope = (finite_values[stop] - finite_values[start]) / (positions[stop] - positions[start])
+        # y values of the line for each segment x
+        line = finite_values[start] + slope * (positions[start + 1 : stop] - positions[start])
+        # how much do the actual curve values deviate from the straight line?
+        deviations = np.abs(finite_values[start + 1 : stop] - line)
+        # whats the x offset of the most deviating point within the segment (start+1...end-1)
+        worst_x_offset = int(np.argmax(deviations))
+        worst_deviation_value = float(deviations[worst_x_offset])
+        worst_x = start + 1 + worst_x_offset
+        candidate = (worst_deviation_value, start, worst_x, stop)
+        return candidate
+
+    # indices (into positions) of the finite points in the simplified curve; empty if there is no finite value
+    kept = {0, len(positions) - 1} if len(positions) else set()
+    # (deviation, start, worst, stop) per segment
+    candidates: list[tuple[float, int, int, int]] = []
+    candidate = push_worst_point(0, len(positions) - 1)
+    if candidate: candidates.append(candidate)
+
+    while candidates and len(kept) < max_points:
+        # pick the segment with the largest deviation
+        # max(list[tuple]) starts with the first value in each tuple, worst_deviation_value
+        best = max(candidates)
+        candidates.remove(best)
+        _, start_seg, worst_seg, stop_seg = best
+        kept.add(worst_seg)  # add the x position of the worst point to the kept points
+        # search again for the most deviation point in the two new segments formed by splitting
+        # the curve here
+        candidate = push_worst_point(start_seg, worst_seg)
+        if candidate: candidates.append(candidate)
+        candidate = push_worst_point(worst_seg, stop_seg)
+        if candidate: candidates.append(candidate)
+
+    gap_edges = find_edges_of_gaps(is_not_finite=~is_finite)
+    # merge indices that are kept with indices of the gap start/ends
+    kept_finite_x = set(positions[sorted(kept)])
+    kept_points_and_gap_ends = sorted(kept_finite_x | gap_edges)
+    indices = np.array(kept_points_and_gap_ends, dtype=int)
+    return indices, values[indices]
 
 
 def merge_axis_profiles(rows: list[dict[str, Any]], axis: str) -> np.ndarray | None:
@@ -71,7 +162,9 @@ def merge_axis_profiles(rows: list[dict[str, Any]], axis: str) -> np.ndarray | N
 
     # TODO downsample, because this would blow up for large (30k px) images...
     with np.errstate(invalid="ignore", divide="ignore"):
-        return (image_sums / image_counts).astype(np.float32)
+        profile = (image_sums / image_counts).astype(np.float32)
+    simplified_profile = simplify_curve_to_n_points(profile)
+    return profile
 
 
 class AxisProfileProcessor:
@@ -108,20 +201,32 @@ class AxisProfileProcessor:
     OUTPUT_SCHEMA_PATTERNS: list[tuple] = []
 
     def run_chunk(self, record: Record) -> dict[str, Any]:
-        arr = record.data.compute() if hasattr(record.data, "compute") else np.asarray(record.data)
+        arr = (
+            record.data.compute()
+            if hasattr(record.data, "compute")
+            else np.asarray(record.data)
+        )
         if arr.size == 0:
             return {}
         row: dict[str, Any] = {}
         for axis in PROFILE_AXES:
             axis_idx = record.dim_order.index(axis)
             sums, counts = compute_axis_sums(arr, axis_idx)
-            row[get_profile_column(axis)] = None  # placeholder, gets filled by get_aggregation()
+            row[get_profile_column(axis)] = (
+                None  # placeholder, gets filled by get_aggregation()
+            )
             row[get_profile_sum_key(axis)] = sums
             row[get_profile_count_key(axis)] = counts
         return row
 
-    def get_aggregation(self, name: str) -> Callable[[list[dict[str, Any]], dict[str, Any]], Any] | None:
-        axis = next((axis for axis in PROFILE_AXES if get_profile_column(axis) == name), None)
+    def get_aggregation(
+        self, name: str
+    ) -> Callable[[list[dict[str, Any]], dict[str, Any]], Any] | None:
+        axis = next(
+            (axis for axis in PROFILE_AXES if get_profile_column(axis) == name), None
+        )
         if axis is None:
             return None
-        return lambda rows, group_dims: None if group_dims else merge_axis_profiles(rows, axis)
+        return lambda rows, group_dims: (
+            None if group_dims else merge_axis_profiles(rows, axis)
+        )
