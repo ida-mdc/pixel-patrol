@@ -9,7 +9,7 @@ from dask.distributed import Client
 
 from pixel_patrol_base.core.processing import _compute_memory_chunk_specs, _task_budget_mb, build_records_df
 from pixel_patrol_base.core.processing_config import ProcessingConfig
-from pixel_patrol_tomography.axis_profile_processor import AxisProfileProcessor
+from pixel_patrol_tomography.axis_profile_processor import AxisProfileProcessor, simplify_curve_to_n_points
 from pixel_patrol_tomography.mrc_loader import MrcLoader
 
 
@@ -18,6 +18,14 @@ def dask_client() -> Iterator[Client]:
     """One small in-process cluster for all tests; build_records_df reuses it via get_client()."""
     with Client(processes=False, n_workers=1, threads_per_worker=1, dashboard_address=None) as client:
         yield client
+
+
+def expand_profile(global_row: dict, axis: str, length: int) -> np.ndarray:
+    """Linearly interpolate the stored (possibly simplified) profile back to one value per coordinate."""
+    values = global_row[f"{axis}_profile_mean"]
+    index = global_row.get(f"{axis}_profile_index")  # None / missing for profiles stored unchanged
+    x = np.arange(len(values)) if index is None else index
+    return np.interp(np.arange(length), x, values)
 
 
 def write_mrc_stack(path: Path, arr: np.ndarray) -> None:
@@ -45,7 +53,9 @@ def test_processor_on_small_tilt_series_gives_hand_computed_profiles(tmp_path: P
     global_row = df.filter(pl.col("obs_level") == 0).row(0, named=True)
     slice_rows = df.filter(pl.col("obs_level") > 0)
 
-    assert set(AxisProfileProcessor.OUTPUT_SCHEMA.keys()).issubset(set(global_row)), ("profile rows missing!")
+    stored_columns = {"x_profile_mean", "y_profile_mean", "x_profile_median", "y_profile_median"}
+    assert stored_columns.issubset(set(global_row)), ("profile columns missing!", set(global_row))
+    assert global_row.get("x_profile_index") is None, "short profiles are stored unchanged, without index"
     assert len(slice_rows) == 2, ("There should be only 2 slices!", len(slice_rows))
     assert slice_rows.height == 2, ("expected one row per tilt", slice_rows.height)
 
@@ -53,6 +63,8 @@ def test_processor_on_small_tilt_series_gives_hand_computed_profiles(tmp_path: P
     assert global_row["x_profile_mean"] == pytest.approx([5.5, 6.5, 7.5]), global_row["x_profile_mean"]
     # rows: (1+2+3+7+8+9)/6, (4+5+6+10+11+12)/6
     assert global_row["y_profile_mean"] == pytest.approx([5.0, 8.0]), global_row["y_profile_mean"]
+    assert global_row["x_profile_median"] == pytest.approx(6.5), global_row["x_profile_median"]
+    assert global_row["y_profile_median"] == pytest.approx(6.5), global_row["y_profile_median"]
     assert slice_rows["x_profile_mean"].null_count() == 2, "per-tilt rows must not carry profiles"
 
 
@@ -116,8 +128,13 @@ def test_processor_gives_correct_profiles_for_tilt_series_processed_in_chunks(tm
     # mean over A is 30, mean over Y is 1000 * 125, mean over X is 251
     expected_x = np.arange(n_cols) + 1000 * 125 + 30
     expected_y = 1000 * np.arange(n_rows) + 251 + 30
-    assert global_row["x_profile_mean"] == pytest.approx(expected_x), "X profile wrong after merging chunks"
-    assert global_row["y_profile_mean"] == pytest.approx(expected_y), "Y profile wrong after merging chunks"
+    # the profiles are longer than 128 values, so they are stored simplified; the lines are straight, so they
+    # can be reconstructed exactly
+    assert len(global_row["x_profile_mean"]) == 128, "X profile should be simplified"
+    assert len(global_row["x_profile_index"]) == 128, "X profile index missing"
+    assert expand_profile(global_row, "x", n_cols) == pytest.approx(expected_x), "X profile wrong after merging chunks"
+    assert expand_profile(global_row, "y", n_rows) == pytest.approx(expected_y), "Y profile wrong after merging chunks"
+    assert global_row["x_profile_median"] == pytest.approx(np.median(expected_x)), "median is from the full profile"
     assert slice_rows["x_profile_mean"].null_count() == slice_rows.height, "per-tilt rows must not carry profiles"
 
 
@@ -165,8 +182,13 @@ def test_processor_gives_same_profiles_for_different_chunk_sizes(
     finite = np.isfinite(tilt_series)
     summed = np.where(finite, tilt_series, 0).astype(np.float64)
     with np.errstate(invalid="ignore", divide="ignore"):
-        expected_x = summed.sum(axis=(0, 1)) / finite.sum(axis=(0, 1))
-        expected_y = summed.sum(axis=(0, 2)) / finite.sum(axis=(0, 2))
-    assert np.isnan(expected_x[5]), "test setup: column 5 should have no finite pixel"
-    assert global_row["x_profile_mean"] == pytest.approx(expected_x, rel=1e-5, nan_ok=True), mb_per_worker
-    assert global_row["y_profile_mean"] == pytest.approx(expected_y, rel=1e-5, nan_ok=True), mb_per_worker
+        full_x = (summed.sum(axis=(0, 1)) / finite.sum(axis=(0, 1))).astype(np.float32)
+        full_y = (summed.sum(axis=(0, 2)) / finite.sum(axis=(0, 2))).astype(np.float32)
+    assert np.isnan(full_x[5]), "test setup: column 5 should have no finite pixel"
+
+    # same result for every chunk size: the simplification of the profile computed in one go
+    for axis, full_profile in (("x", full_x), ("y", full_y)):
+        expected_index, expected_values = simplify_curve_to_n_points(full_profile)
+        assert list(global_row[f"{axis}_profile_index"]) == list(expected_index), (axis, mb_per_worker)
+        assert global_row[f"{axis}_profile_mean"] == pytest.approx(expected_values, rel=1e-5, nan_ok=True), axis
+        assert global_row[f"{axis}_profile_median"] == pytest.approx(np.nanmedian(full_profile), rel=1e-5), axis
