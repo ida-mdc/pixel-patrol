@@ -195,7 +195,7 @@ def test_processor_gives_same_profiles_for_different_chunk_sizes(
     # same result for every chunk size: the simplification of the profile computed in one go
     for axis, full_profile in (("X", full_x), ("Y", full_y)):
         values_column, index_column, median_column = STORED_COLUMNS[axis]
-        expected_index, expected_values = simplify_curve_to_n_points(full_profile)
+        expected_index, expected_values = simplify_curve_to_n_points(full_profile, SIMPLIFIED_CURVE_POINTS)
         assert list(global_row[index_column]) == list(expected_index), (axis, mb_per_worker)
         assert global_row[values_column] == pytest.approx(expected_values, rel=1e-5, nan_ok=True), axis
         assert global_row[median_column] == pytest.approx(np.nanmedian(full_profile), rel=1e-5), axis

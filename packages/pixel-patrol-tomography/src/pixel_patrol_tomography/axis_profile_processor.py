@@ -93,7 +93,7 @@ def reduce_profile_for_storage(profile: np.ndarray) -> tuple[np.ndarray, np.ndar
     if len(profile) <= SIMPLIFIED_CURVE_POINTS:
         return profile, None, median
     else:
-        indices, values = simplify_curve_to_n_points(profile)
+        indices, values = simplify_curve_to_n_points(profile, max_points=SIMPLIFIED_CURVE_POINTS)
         return values, indices.astype(np.int32), median
 
 
