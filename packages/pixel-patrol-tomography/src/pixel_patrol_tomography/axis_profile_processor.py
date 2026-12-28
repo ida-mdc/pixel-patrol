@@ -20,21 +20,19 @@ STORED_COLUMNS = {
     "Y": ("y_profile_rows_mean", "y_profile_rows_index", "y_profile_overall_median"),
 }
 
-
-def get_profile_sum_key(axis: str) -> str:
-    """Private leaf-row key: read by the aggregation only, never written to the table."""
-    return f"_{axis.lower()}_profile_sum"
-
-
-def get_profile_count_key(axis: str) -> str:
-    """Private leaf-row key: read by the aggregation only, never written to the table."""
-    return f"_{axis.lower()}_profile_count"
+PROFILE_COUNTS_KEY = lambda axis: f"_{axis.lower()}_profile_count"
+PROFILE_SUMS_KEY = lambda axis: f"_{axis.lower()}_profile_sum"
 
 
 def compute_axis_sums(
     arr: np.ndarray, axis_index: int
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Get an image (chunk) and calculate the sum and count of the finite pixels over all axes except axis_index."""
+    """Get an image (chunk) and calculate the sum and count of the finite pixels over all axes except axis_index.
+
+    Doing isfinite only for float saves a little time (compute_axis_sums for int only data is 2-3x faster), but
+    its also only 45µs vs 112µs (current branching vs. always using isfinite), so neglectable (60s saved for 1M
+    images).
+    """
     other_axes = tuple(index for index in range(arr.ndim) if index != axis_index)
     if np.issubdtype(arr.dtype, np.floating):
         finite = np.isfinite(arr)
@@ -53,8 +51,8 @@ def compute_axis_sums(
 
 def merge_axis_profiles(rows: list[dict[str, Any]], axis: str) -> np.ndarray | None:
     """Aggregate mean profile of leaf rows into the profile of the whole image."""
-    sums_key = get_profile_sum_key(axis)
-    counts_key = get_profile_count_key(axis)
+    sums_key = PROFILE_SUMS_KEY(axis)
+    counts_key = PROFILE_COUNTS_KEY(axis)
     offset_key = f"dim_{axis.lower()}"
 
     rows = [row for row in rows if sums_key in row and counts_key in row]
@@ -62,7 +60,7 @@ def merge_axis_profiles(rows: list[dict[str, Any]], axis: str) -> np.ndarray | N
         return None
 
     starts = [int(row.get(offset_key) or 0) for row in rows]
-    origin = min(starts)
+    origin = min(starts)  # is probably 0 all the time
     stop = max(start + len(row[sums_key]) for start, row in zip(starts, rows))
 
     # initialize empty arrays for sum and counts
@@ -102,9 +100,7 @@ def reduce_profile_for_storage(profile: np.ndarray) -> tuple[np.ndarray, np.ndar
 class AxisProfileProcessor:
     """Per-column (X) and per-row (Y) mean intensity, averaged over all other dimensions of the image.
 
-    Each leaf block contributes its per-coordinate pixel sums and finite-pixel counts; the aggregation adds them up
-    at their global X/Y offsets and divides once. No slicing along X or Y is needed. The profiles are only stored
-    in the global row (obs_level 0), not per slice.
+    The needed data of each leaf block are calculated and then aggregated into the whole image profile.
     """
 
     NAME = "axis-profile"
@@ -126,8 +122,8 @@ class AxisProfileProcessor:
     }
     OUTPUT_SCHEMA_DESCRIPTIONS: dict[str, str] = {
         "x_profile_columns_mean": (
-            "Mean intensity of every column (one value per X coordinate), averaged over Y and all other dimensions "
-            "(NaN/Inf ignored). Dead or hot columns show up as dips or spikes. Only per image, not per slice. "
+            "Mean intensity of every image column, averaged over Y and all other dimensions. "
+            "Dead or hot columns show up as dips or spikes. Only per image, not per slice. "
             f"Profiles with more than {SIMPLIFIED_CURVE_POINTS} values are simplified; the X coordinate of each "
             "stored value is then in x_profile_columns_index."
         ),
@@ -140,8 +136,8 @@ class AxisProfileProcessor:
             "the typical intensity of the image."
         ),
         "y_profile_rows_mean": (
-            "Mean intensity of every row (one value per Y coordinate), averaged over X and all other dimensions "
-            "(NaN/Inf ignored). Dead or hot rows show up as dips or spikes. Only per image, not per slice. "
+            "Mean intensity of every image row, averaged over X and all other dimensions. "
+            "Dead or hot rows show up as dips or spikes. Only per image, not per slice. "
             f"Profiles with more than {SIMPLIFIED_CURVE_POINTS} values are simplified; the Y coordinate of each "
             "stored value is then in y_profile_rows_index."
         ),
@@ -157,6 +153,7 @@ class AxisProfileProcessor:
     OUTPUT_SCHEMA_PATTERNS: list[tuple] = []
 
     def run_chunk(self, record: Record) -> dict[str, Any]:
+        """Get the sum of each image row/column for later mean calculation in get_aggregation()."""
         arr = (
             record.data.compute()
             if hasattr(record.data, "compute")
@@ -170,13 +167,14 @@ class AxisProfileProcessor:
             sums, counts = compute_axis_sums(arr, axis_idx)
             for column in STORED_COLUMNS[axis]:
                 row[column] = None  # placeholder, gets filled by get_aggregation()
-            row[get_profile_sum_key(axis)] = sums
-            row[get_profile_count_key(axis)] = counts
+            row[PROFILE_SUMS_KEY(axis)] = sums
+            row[PROFILE_COUNTS_KEY(axis)] = counts
         return row
 
     def get_aggregation(
         self, name: str
     ) -> Callable[[list[dict[str, Any]], dict[str, Any]], Any] | None:
+        """Use the sums and counts for each row/col of the leafs to calculate the mean profiles for the whole image."""
         for axis in PROFILE_AXES:
             stored_columns = STORED_COLUMNS[axis]
             if name in stored_columns:

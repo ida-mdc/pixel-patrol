@@ -12,8 +12,8 @@ def simplify_curve_to_n_points(values: np.ndarray, max_points: int = SIMPLIFIED_
     """Simplify a curve, so that it has fewer values, thereby compressing it.
 
     Uses the Ramer-Douglas-Peucker algorithm [1] with a set budget of points. This algorithm
-    works by iteratively finding the segment that has the worst deviation between straight line and
-    actual curve.
+    works by iteratively finding the segment that has the worst deviation between a straight line connecting two points
+    and the actual curve.
 
     NaN/Inf values are not simplified: the point budget is used for the finite values only. The first and last point
     of each run of non-finite values is kept additionally, so that gaps stay visible and keep their extent. This could
