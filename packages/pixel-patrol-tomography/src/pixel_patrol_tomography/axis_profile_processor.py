@@ -79,11 +79,24 @@ def merge_axis_profiles(rows: list[dict[str, Any]], axis: str) -> np.ndarray | N
         image_sums[window] += leaf_sums
         image_counts[window] += leaf_counts
 
-    # TODO downsample, because this would blow up for large (30k px) images...
     with np.errstate(invalid="ignore", divide="ignore"):
-        profile = (image_sums / image_counts).astype(np.float32)
-    simplified_profile = simplify_curve_to_n_points(profile)
-    return profile
+        return (image_sums / image_counts).astype(np.float32)
+
+
+def reduce_profile_for_storage(profile: np.ndarray) -> tuple[np.ndarray, np.ndarray | None, float]:
+    """Get what is stored for a full profile: (values, x of each value, median of the full profile).
+
+    Profiles with at most SIMPLIFIED_CURVE_POINTS values are stored unchanged and get no x (None, meaning 0, 1, 2, ...),
+    which is cheaper than storing it. Longer ones are simplified. The median is always taken from the full
+    profile (ignoring NaN/Inf), because the points of a simplified profile are biased towards the extremes.
+    """
+    finite_values = profile[np.isfinite(profile)]
+    median = float(np.median(finite_values)) if len(finite_values) else float("nan")
+    if len(profile) <= SIMPLIFIED_CURVE_POINTS:
+        return profile, None, median
+    else:
+        indices, values = simplify_curve_to_n_points(profile)
+        return values, indices.astype(np.int32), median
 
 
 class AxisProfileProcessor:
@@ -164,11 +177,23 @@ class AxisProfileProcessor:
     def get_aggregation(
         self, name: str
     ) -> Callable[[list[dict[str, Any]], dict[str, Any]], Any] | None:
-        axis = next(
-            (axis for axis in PROFILE_AXES if get_profile_column(axis) == name), None
-        )
-        if axis is None:
+        for axis in PROFILE_AXES:
+            stored_columns = STORED_COLUMNS[axis]
+            if name in stored_columns:
+                column_to_aggregate = stored_columns.index(name)  # 0: values, 1: index, 2: median
+
+                def aggregate(rows: list[dict[str, Any]], group_dims: dict[str, Any]) -> Any:
+                    if group_dims:  # profiles are only stored per image, not per slice
+                        return None
+                    return self.get_stored_profile_part(rows, axis, column_to_aggregate)
+
+                return aggregate
+        return None
+
+    @staticmethod
+    def get_stored_profile_part(rows: list[dict[str, Any]], axis: str, part: int) -> Any:
+        """Merge the leaf rows into the full profile and return one part of what is stored for it."""
+        profile = merge_axis_profiles(rows, axis)
+        if profile is None:
             return None
-        return lambda rows, group_dims: (
-            None if group_dims else merge_axis_profiles(rows, axis)
-        )
+        return reduce_profile_for_storage(profile)[part]
