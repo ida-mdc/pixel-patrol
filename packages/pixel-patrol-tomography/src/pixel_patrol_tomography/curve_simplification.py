@@ -2,10 +2,8 @@ from __future__ import annotations
 
 import numpy as np
 
-from pixel_patrol_tomography.axis_profile_processor import SIMPLIFIED_CURVE_POINTS
 
-
-def simplify_curve_to_n_points(values: np.ndarray, max_points: int = SIMPLIFIED_CURVE_POINTS) -> tuple[
+def simplify_curve_to_n_points(values: np.ndarray, max_points: int) -> tuple[
     np.ndarray[tuple[int], np.dtype[np.integer]],
     np.ndarray[tuple[int], np.dtype[np.floating]],
 ]:
