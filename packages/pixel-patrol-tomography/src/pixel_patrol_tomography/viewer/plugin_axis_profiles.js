@@ -4,6 +4,8 @@
  * A profile is the mean intensity of every column (X) or row (Y) of an image, averaged over all other
  * dimensions. Dead or hot sensor lines show up as dips or spikes. Up to MAX_PROFILE_LINES images are drawn as one
  * line each; above that, DuckDB reduces all profiles to a mean ± std band per group, so only the band is fetched.
+ * Long profiles are stored simplified (x_profile_columns_index holds the x of each stored value, null = 0..n-1 for
+ * profiles stored unchanged) together with the median of the full profile (x_profile_overall_median).
  * The parked border check lives in flagged_borders.js.
  */
 
@@ -43,6 +45,8 @@ export default {
     '**Relative to image median** – divides each profile by the median of that profile: '
       + '1 = typical line, 0 = dead line.',
     'Images with a median ≤ 0 (e.g. reconstructions centred on zero) are left out of relative values.',
+    '',
+    'Long profiles are stored simplified',
     '',
     'A single dead pixel is averaged over a whole line and stays invisible; '
       + 'this view finds dead or hot lines and edges.',
@@ -101,8 +105,7 @@ function getShownImageKey(imageOptions) {
 
 // total: images with profiles; excluded: of those, images with a profile median ≤ 0 (no relative values).
 async function fetchImageCounts(ctx, imageKey) {
-  const { q } = ctx.sql;
-  const positiveMedians = PROFILE_AXES.map(({ column }) => `list_median(${q(column)}) > 0`).join(' AND ');
+  const positiveMedians = PROFILE_AXES.map(profileAxis => `${buildMedianSql(ctx, profileAxis)} > 0`).join(' AND ');
   const [row] = await ctx.queryRows(`
     SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE NOT (${positiveMedians})) AS excluded
     FROM pp_data ${buildImageWhere(ctx, imageKey)}
@@ -111,11 +114,13 @@ async function fetchImageCounts(ctx, imageKey) {
 }
 
 // One row per image (hash-sampled up to `limit`): __group__ (from groupExpr), __label__, and per axis the profile
-// values and their median.
+// values, the x of each value and the median of the profile.
 async function fetchProfileRows(ctx, imageKey, limit) {
   const { q } = ctx.sql;
   const profileCols = PROFILE_AXES.map(
-    ({ axis, column }) => `${q(column)} AS ${axis}_values, list_median(${q(column)}) AS ${axis}_median`,
+    profileAxis => `${q(profileAxis.column)} AS ${profileAxis.axis}_values, `
+      + `${buildIndexSql(ctx, profileAxis)} AS ${profileAxis.axis}_index, `
+      + `${buildMedianSql(ctx, profileAxis)} AS ${profileAxis.axis}_median`,
   );
   const result = await ctx.query(`
     SELECT ${ctx.sql.groupExpr()}, ${buildImageLabelSql(ctx)} AS __label__, ${profileCols.join(', ')}
@@ -127,20 +132,46 @@ async function fetchProfileRows(ctx, imageKey, limit) {
 
 // Per axis, one row per group and coordinate i: mean and std over all images, and n = number of images with a finite
 // value there (images of different size have profiles of different length, so n drops towards the far end).
+// Simplified profiles are linearly interpolated to one value per coordinate first, so that images are comparable.
 async function fetchProfileBands(ctx, relative) {
   const { q } = ctx.sql;
-  const fetchAxisBand = ({ column }) => ctx.queryRows(`
-    WITH profiles AS (
-      SELECT ${ctx.sql.groupExpr()}, ${q(column)} AS profile, list_median(${q(column)}) AS median
-      FROM pp_data ${buildProfileWhere(ctx)}
-    ), points AS (
-      SELECT __group__, unnest(range(len(profile))) AS i, unnest(profile) / ${relative ? 'median' : '1'} AS value
-      FROM profiles ${relative ? 'WHERE median > 0' : ''}
-    )
-    SELECT __group__, i, avg(value) AS mean, stddev_samp(value) AS std, count(value) AS n
-    FROM points WHERE isfinite(value)
-    GROUP BY __group__, i ORDER BY __group__, i
-  `);
+  const fetchAxisBand = profileAxis => {
+    const { column, indexColumn } = profileAxis;
+    const divisor = relative ? 'median' : '1';
+    const medianFilter = relative ? 'WHERE median > 0' : '';
+    const hasIndex = ctx.schema.allCols.includes(indexColumn);
+    // Every stored value (x, y) with the next one (next_x, next_y) of the same image; the coordinates in between
+    // lie on the straight line from one to the other.
+    const interpolatedPoints = `
+      samples AS (
+        SELECT __group__, image, median, unnest(xs) AS x, unnest(ys) AS y FROM profiles ${medianFilter}
+      ), segments AS (
+        SELECT __group__, median, x, y, lead(x) OVER along_image AS next_x, lead(y) OVER along_image AS next_y
+        FROM samples WINDOW along_image AS (PARTITION BY image ORDER BY x)
+      ), coordinates AS (
+        SELECT *, unnest(range(x, COALESCE(next_x, x + 1))) AS i FROM segments
+      ), points AS (
+        SELECT __group__, i,
+               (CASE WHEN i = x THEN y ELSE y + (next_y - y) * (i - x) / (next_x - x) END) / ${divisor} AS value
+        FROM coordinates
+      )`;
+    // Profiles stored unchanged (no index column in the report): the position in the list is the coordinate.
+    const densePoints = `
+      points AS (
+        SELECT __group__, unnest(range(len(ys))) AS i, unnest(ys) / ${divisor} AS value
+        FROM profiles ${medianFilter}
+      )`;
+    return ctx.queryRows(`
+      WITH profiles AS (
+        SELECT ${ctx.sql.groupExpr()}, ${buildImageKeySql(ctx)} AS image, ${buildIndexSql(ctx, profileAxis)} AS xs,
+               ${q(column)} AS ys, ${buildMedianSql(ctx, profileAxis)} AS median
+        FROM pp_data ${buildProfileWhere(ctx)}
+      ), ${hasIndex ? interpolatedPoints : densePoints}
+      SELECT __group__, i, avg(value) AS mean, stddev_samp(value) AS std, count(value) AS n
+      FROM points WHERE isfinite(value)
+      GROUP BY __group__, i ORDER BY __group__, i
+    `);
+  };
   const bands = await Promise.all(PROFILE_AXES.map(fetchAxisBand));
   return Object.fromEntries(PROFILE_AXES.map(({ axis }, index) => [axis, bands[index]]));
 }
@@ -186,12 +217,13 @@ function buildProfileTraces(ctx, rows, { axis, lineName }, { relative, showLegen
     const median = Number(row[`${axis}_median`]);
     if (relative && !(median > 0)) continue;
     const values = toNumbers(ctx, row[`${axis}_values`]).map(value => (relative ? value / median : value));
+    const x = toNumbers(ctx, row[`${axis}_index`]);
     const group = String(row.__group__);
     const label = ctx.plot.escapeHtml(String(row.__label__));
     traces.push({
       type: 'scatter',
       mode: 'lines',
-      x: values.map((_, i) => i),
+      x,
       y: values,
       name: ctx.groupLabel(group),
       legendgroup: group,
@@ -322,6 +354,19 @@ function buildImageLabelSql(ctx) {
   return ctx.schema.allCols.includes('child_id')
     ? `(${base} || COALESCE(' • ' || "child_id", ''))`
     : base;
+}
+
+// x of each stored profile value: the stored index (null for profiles stored unchanged) or the position in the list.
+function buildIndexSql(ctx, { column, indexColumn }) {
+  const { q } = ctx.sql;
+  const positions = `range(len(${q(column)}))`;
+  return ctx.schema.allCols.includes(indexColumn) ? `COALESCE(${q(indexColumn)}, ${positions})` : positions;
+}
+
+// Median of the full profile: stored for simplified profiles (their values are biased towards the extremes).
+function buildMedianSql(ctx, { column, medianColumn }) {
+  const { q } = ctx.sql;
+  return ctx.schema.allCols.includes(medianColumn) ? q(medianColumn) : `list_median(${q(column)})`;
 }
 
 function toNumbers(ctx, value) {
