@@ -13,8 +13,8 @@ from pixel_patrol_tomography.axis_profile_processor import (
     SIMPLIFIED_CURVE_POINTS,
     STORED_COLUMNS,
     AxisProfileProcessor,
-    simplify_curve_to_n_points,
 )
+from pixel_patrol_tomography.curve_simplification import simplify_curve_to_n_points
 from pixel_patrol_tomography.mrc_loader import MrcLoader
 
 

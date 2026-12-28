@@ -1,7 +1,8 @@
 import numpy as np
 import pytest
 
-from pixel_patrol_tomography.axis_profile_processor import SIMPLIFIED_CURVE_POINTS, simplify_curve_to_n_points
+from pixel_patrol_tomography.axis_profile_processor import SIMPLIFIED_CURVE_POINTS
+from pixel_patrol_tomography.curve_simplification import simplify_curve_to_n_points
 
 
 def make_noisy_curve(length: int) -> np.ndarray:
