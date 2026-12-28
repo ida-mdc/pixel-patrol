@@ -1292,6 +1292,8 @@ def _coordinate_pipeline(
     # Note: client.scatter(list) scatters each element individually, so we wrap
     # processors in a single-element list and unpack with [0] to scatter the
     # whole list as one object.
+    # With the default content-hashed keys, the same data could result in duplicated
+    # keys that lead to issues
     logger.info(
         "Pipeline started: %d workers, max_pending=%d, rows_per_part=%d",
         n_workers_live, max_pending, config.rows_per_part,
@@ -1305,8 +1307,8 @@ def _coordinate_pipeline(
         logger.info("If workers keep pausing/restarting on memory, raise --mb-per-worker (currently %.0f).",
                     config.effective_mb_per_worker())
 
-    loader_ref     = client.scatter(loader,        broadcast=True)
-    processors_ref = client.scatter([processors],  broadcast=True)[0]
+    loader_ref     = client.scatter(loader,        broadcast=True, hash=False)
+    processors_ref = client.scatter([processors],  broadcast=True, hash=False)[0]
 
     _executor_for: Dict[type, Any] = {
         BatchTask:       _execute_batch_task,
