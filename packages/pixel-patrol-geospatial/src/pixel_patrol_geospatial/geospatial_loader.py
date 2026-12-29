@@ -8,6 +8,7 @@ import rasterio.warp
 import shapely
 from shapely.geometry import Polygon
 import numpy as np
+import xarray as xr
 
 from pixel_patrol_base.core.contracts import FileInfo
 from pixel_patrol_base.core.record import Record, record_from
@@ -163,7 +164,8 @@ class GeospatialLoader:
             for k, v in img.tags().items():
                 metadata[f"tag_{k}"] = v
 
-            pixels = img.read()
+        da = xr.open_rasterio(file_path)
+        pixels = da.data  # dask.array, lazy
         return record_from(pixels, metadata, kind="intensity")
 
 
