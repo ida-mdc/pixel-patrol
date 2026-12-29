@@ -361,6 +361,7 @@ export function sliceToggles(dims, splitDims, onChange) {
     const sw = document.createElement('label');
     sw.className = 'dim-switch';
     sw.innerHTML = `<input type="checkbox"><span class="dim-switch-track"></span><span class="dim-switch-label">${letter.toUpperCase()}</span>`;
+    sw.querySelector('input').checked = splitDims.has(letter);
     sw.querySelector('input').addEventListener('change', e => {
       if (e.target.checked) splitDims.add(letter); else splitDims.delete(letter);
       onChange();

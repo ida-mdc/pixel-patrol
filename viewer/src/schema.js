@@ -151,3 +151,6 @@ export function pickDefaultGroupCol(allCols, groupCols, totalRows = Infinity) {
   }
   return groupCols[0] ?? null;
 }
+
+/** One image processed to be looked at in detail (not a collection to compare). */
+export const isSingleImage = (schema, totalRows) => totalRows === 1 && schema.allCols.includes('slice_views');

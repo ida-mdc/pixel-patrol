@@ -227,7 +227,7 @@ export default {
       const totalN = Number(total ?? 0), withHist = Number(n ?? 0);
       if (withHist < totalN)
         return { text: `Only <strong>${withHist.toLocaleString()}</strong>/${totalN.toLocaleString()} have histograms.`, warning: true };
-      return 'Compare pixel intensity distributions across groups.';
+      return ctx.singleImage ? 'Distribution of the pixel intensities of this image.' : 'Compare pixel intensity distributions across groups.';
     } catch { return null; }
   },
 
@@ -700,7 +700,7 @@ export default {
         const xRange     = xHi > xLo ? [xLo - xPad, xHi + xPad] : undefined;
 
         appendPlot(plotDiv, traces, {
-          title:  { text: multiKind ? `${KIND_LABEL[kind]} — Intensity Histograms` : 'Intensity Histograms (averaged per group)' },
+          title:  { text: multiKind ? `${KIND_LABEL[kind]} — Intensity Histograms` : (ctx.singleImage ? 'Intensity Histogram' : 'Intensity Histograms (averaged per group)') },
           xaxis:  {
             title: xTitle, exponentformat: 'e', ...(xRange ? { range: xRange } : {}),
             ...(hasNanBar ? { domain: [0, 0.86] } : {}),

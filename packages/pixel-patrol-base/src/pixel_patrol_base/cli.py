@@ -1,3 +1,5 @@
+import tempfile
+from functools import partial
 from pathlib import Path
 
 import click
@@ -7,12 +9,14 @@ from pixel_patrol_base.api import (
     create_project,
     add_paths,
     process_files,
+    process_image,
     view as api_view,
     build_viewer as api_build_viewer,
 )
 
 from pixel_patrol_base.exceptions import PixelPatrolUserError, UserPermissionError, UserValueError
 from pixel_patrol_base.launch_server import serve_launch
+from pixel_patrol_base.plugin_registry import discover_loader
 from pixel_patrol_base.process_args import PROCESS_ARGS
 
 
@@ -57,9 +61,22 @@ def cli():
     """
     pass
 
+def _is_one_file(path: Path, loader: str | None) -> bool:
+    """A file, or a folder the loader reads as one unit (a Zarr store), rather than a folder of files."""
+    return path.is_file() or bool(loader and path.is_dir() and discover_loader(loader).is_folder_supported(path))
+
+
+def _holds_one_image(path: Path, loader: str) -> bool:
+    """False for a container of several images (multi-series TIFF, LIF, ...): that is a collection, not one image."""
+    try:
+        return discover_loader(loader).read_header(path).n_images == 1
+    except Exception as e:
+        raise UserValueError(f"Could not read '{path.name}' with the {loader} loader: {e}") from e
+
+
 @cli.command()
 @_process_options
-def process(base_directory: Path, output: Path, loader: str | None, paths: tuple[str, ...],
+def process(base_directory: Path, output: Path | None, loader: str | None, paths: tuple[str, ...],
             file_extensions: tuple[str, ...], name: str | None, flavor: str | None, description: str | None,
             processors_include: tuple[str, ...], processors_exclude: tuple[str, ...],
             slice_size: tuple[str, ...],
@@ -69,6 +86,11 @@ def process(base_directory: Path, output: Path, loader: str | None, paths: tuple
             log_file: bool, omit_base_dir: bool, open_viewer: bool):
     """
     Scan images in BASE_DIRECTORY, process them, and write a .parquet table.
+
+    BASE_DIRECTORY may also be a single image: a file, or a folder the loader reads as one image (--loader zarr). It is then cut into tiles
+    (and long Z / T into blocks) and carries previews, so the report can show
+    the one image in detail. A file holding several images (a multi-series
+    TIFF, a LIF) is processed like a folder of images instead.
 
     The two-step workflow (e.g. with the bioio loader):
 
@@ -82,18 +104,36 @@ def process(base_directory: Path, output: Path, loader: str | None, paths: tuple
       pixel-patrol process path/to/images/ -o results.parquet --loader bioio --view
     """
     parsed_slice_size = _parse_slice_size(slice_size) if slice_size else None
+    single_image, one_image = None, False
 
     base_directory = base_directory.resolve()
+
+    if _is_one_file(base_directory, loader):
+        loader = loader or "bioio"
+        name = name or base_directory.name
+        if _holds_one_image(base_directory, loader):
+            one_image = True
+        else:
+            click.echo(f"'{name}' holds several images: processing them as a collection.")
+        single_image = base_directory
+        base_directory = base_directory.parent
 
     if name is None:
         name = base_directory.name
         click.echo(f"Project name not provided, deriving from base directory: '{name}'")
 
+    if output is None:
+        output = Path(tempfile.mkdtemp(prefix="pp_report_")) / f"{name}.parquet"
+        click.echo(f"No --output given, writing to '{output}'.")
+        open_viewer = True
+
     my_project = create_project(name, str(base_directory), loader=loader, output_path=output)
 
-    if paths:
+    if single_image and not one_image:
+        my_project.paths = [single_image]          # a container of several images, not the folder around it
+    elif paths and not one_image:
         add_paths(my_project, paths)
-    else:
+    elif not one_image:
         add_paths(my_project, base_directory)
 
     selected_extensions = set(file_extensions) if file_extensions else "all"
@@ -113,6 +153,7 @@ def process(base_directory: Path, output: Path, loader: str | None, paths: tuple
         log_file=log_file,
     )
 
+    process = partial(process_image, image=single_image) if one_image else process_files
     if scheduler:
         click.echo(f"Connecting to Dask scheduler at '{scheduler}'...")
         try:
@@ -120,9 +161,9 @@ def process(base_directory: Path, output: Path, loader: str | None, paths: tuple
         except (ValueError, OSError, TimeoutError) as e:
             raise UserValueError(f"Could not connect to Dask scheduler '{scheduler}': {e}") from e
         with client:
-            process_files(my_project, **_process_kwargs)
+            process(my_project, **_process_kwargs)
     else:
-        process_files(my_project, max_workers=max_workers, **_process_kwargs)
+        process(my_project, max_workers=max_workers, **_process_kwargs)
 
     if not my_project.output_written:
         click.echo("No output written, see warnings above.", err=True)

@@ -14,7 +14,7 @@ from pixel_patrol_base.core.specs import RecordSpec
 
 warnings.filterwarnings("ignore", message="invalid value encountered in cast", category=RuntimeWarning)
 
-_PATCH_MAX = 64
+_PATCH_MAX = 64          # longest side of a chunk's patch
 
 
 def _get_color_dim(capabilities) -> str | None:
@@ -43,11 +43,12 @@ def _reduce_to_spatial(arr, dim_order: str, keep_dims: set, origin: tuple, full_
     return arr, current
 
 
-def _assemble(rows: List[Dict]) -> Dict[str, Any]:
-    """Assemble per-chunk patches into one SPRITE_SIZE × SPRITE_SIZE RGBA thumbnail.
+def _assemble(rows: List[Dict], sprite: int = SPRITE_SIZE, norm: tuple | None = None) -> Dict[str, Any]:
+    """Assemble per-chunk patches into one sprite × sprite RGBA thumbnail.
 
     Spatial (Y/X) extent comes from the patches' own position + size. Normalization
-    is applied globally across positions so tiles don't show seams at boundaries.
+    is applied globally across positions so tiles don't show seams at boundaries,
+    or to the given (min, max) when the caller keeps several thumbnails on one scale.
     """
     valid = [r for r in rows if "__thumbnail_patch__" in r]
     if not valid:
@@ -56,11 +57,11 @@ def _assemble(rows: List[Dict]) -> Dict[str, Any]:
     y_full = max(r["dim_y"] + r["size_Y"] for r in valid)
     x_full = max(r["dim_x"] + r["size_X"] for r in valid)
 
-    scale  = min(SPRITE_SIZE / y_full, SPRITE_SIZE / x_full)
+    scale  = min(sprite / y_full, sprite / x_full)
     h_used = max(1, round(y_full * scale))
     w_used = max(1, round(x_full * scale))
-    y_pad  = (SPRITE_SIZE - h_used) // 2
-    x_pad  = (SPRITE_SIZE - w_used) // 2
+    y_pad  = (sprite - h_used) // 2
+    x_pad  = (sprite - w_used) // 2
 
     by_pos: dict = defaultdict(list)
     for r in valid:
@@ -84,7 +85,10 @@ def _assemble(rows: List[Dict]) -> Dict[str, Any]:
     else:
         norm_min, norm_max = 0.0, 0.0
 
-    canvas = np.zeros((SPRITE_SIZE, SPRITE_SIZE, 4), dtype=np.uint8)
+    if norm is not None:
+        norm_min, norm_max = norm
+
+    canvas = np.zeros((sprite, sprite, 4), dtype=np.uint8)
     for r in selected:
         raw = r["__thumbnail_patch__"]
         y_off, x_off = r["dim_y"], r["dim_x"]
@@ -163,7 +167,7 @@ class ThumbnailProcessor:
             return None
         return lambda rows, g_dims: _assemble(rows).get(name)
 
-    def run_chunk(self, record: Record) -> Dict:
+    def run_chunk(self, record: Record, patch_max: int = _PATCH_MAX) -> Dict:
         dim_order_out = record.dim_order
         if "Y" not in dim_order_out or "X" not in dim_order_out:
             return {}
@@ -178,8 +182,8 @@ class ThumbnailProcessor:
         full_h, full_w = full_shape[y_ax], full_shape[x_ax]
         y_off, x_off = record.meta.get("dim_y", 0), record.meta.get("dim_x", 0)
         # Sized from the full image + this chunk's position, so per-chunk sizes telescope like _assemble's placement math.
-        if full_h > _PATCH_MAX or full_w > _PATCH_MAX:
-            scale = min(_PATCH_MAX / full_h, _PATCH_MAX / full_w)
+        if full_h > patch_max or full_w > patch_max:
+            scale = min(patch_max / full_h, patch_max / full_w)
             new_h = max(1, round((y_off + h) * scale) - round(y_off * scale))
             new_w = max(1, round((x_off + w) * scale) - round(x_off * scale))
             r_idx = np.round(np.linspace(0, h - 1, new_h)).astype(np.int64)
@@ -214,8 +218,8 @@ class ThumbnailProcessor:
             patch = np.transpose(patch, [dims.index("Y"), dims.index("X"), other])
 
         h, w = patch.shape[:2]
-        if h > _PATCH_MAX or w > _PATCH_MAX:
-            scale = min(_PATCH_MAX / h, _PATCH_MAX / w)
+        if h > patch_max or w > patch_max:
+            scale = min(patch_max / h, patch_max / w)
             new_h = max(1, int(h * scale))
             new_w = max(1, int(w * scale))
             r_idx = np.round(np.linspace(0, h - 1, new_h)).astype(np.int64)

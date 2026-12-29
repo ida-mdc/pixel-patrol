@@ -187,15 +187,38 @@ def _collect_related_processors(
     return reached, added_by
 
 
-def filter_processors(processors: List[Any], config: ProcessingConfig) -> List[Any]:
-    """Apply config.processors_included/excluded and resolve REQUIRED_PROCESSORS order."""
-    by_name = {p.NAME: p for p in processors}
-    unknown = (config.processors_included | config.processors_excluded) - by_name.keys()
+def check_processor_selection(processors: List[Any], included: Set[str], excluded: Set[str]) -> None:
+    """Raise if a name is unknown or both lists are given."""
+    by_name = {p.NAME for p in processors}
+    unknown = (included | excluded) - by_name
     if unknown:
-        raise UserValueError(f"Unknown processor(s): {', '.join(sorted(unknown))}. "
-                             f"Available: {', '.join(sorted(by_name))}.")
-    if config.processors_included and config.processors_excluded:
+        raise UserValueError(f"Unknown processor(s): {', '.join(sorted(unknown))}. Available: {', '.join(sorted(by_name))}.")
+    if included and excluded:
         raise UserValueError("Cannot set both processors_included and processors_excluded.")
+
+
+def processors_running_by_default(processors: List[Any]) -> List[Any]:
+    """Every processor that is not marked OPT_IN."""
+    return [p for p in processors if not getattr(p, "OPT_IN", False)]
+
+
+def without_excluded(processors: List[Any], excluded: Set[str]) -> List[Any]:
+    """The processors left when `excluded` are skipped, with every processor that requires one of them."""
+    dependents: Dict[str, List[str]] = {}
+    for p in processors:
+        for dep in getattr(p, "REQUIRED_PROCESSORS", ()) or ():
+            dependents.setdefault(dep, []).append(p.NAME)
+    excluded_names, skipped = _collect_related_processors(excluded, dependents)
+    for name, reasons in sorted(skipped.items()):
+        logger.warning("Skipping processor '%s': requires excluded processor(s) %s.", name, ", ".join(sorted(reasons)))
+    return [p for p in processors if p.NAME not in excluded_names]
+
+
+def filter_processors(processors: List[Any], config: ProcessingConfig) -> List[Any]:
+    """Apply config.processors_included/excluded and resolve REQUIRED_PROCESSORS order.
+    Processors marked OPT_IN only run when named in processors_included."""
+    by_name = {p.NAME: p for p in processors}
+    check_processor_selection(processors, config.processors_included, config.processors_excluded)
 
     if config.processors_included:
         deps = {p.NAME: [d for d in (getattr(p, "REQUIRED_PROCESSORS", ()) or ()) if d in by_name]
@@ -204,17 +227,8 @@ def filter_processors(processors: List[Any], config: ProcessingConfig) -> List[A
         for dep, requirers in sorted(auto_enabled.items()):
             logger.info("Auto-enabling processor '%s' (required by %s).", dep, ", ".join(sorted(requirers)))
         selected = [p for p in processors if p.NAME in selected_names]
-    elif config.processors_excluded:
-        dependents: Dict[str, List[str]] = {}
-        for p in processors:
-            for dep in getattr(p, "REQUIRED_PROCESSORS", ()) or ():
-                dependents.setdefault(dep, []).append(p.NAME)
-        excluded_names, skipped = _collect_related_processors(config.processors_excluded, dependents)
-        for name, reasons in sorted(skipped.items()):
-            logger.warning("Skipping processor '%s': requires excluded processor(s) %s.", name, ", ".join(sorted(reasons)))
-        selected = [p for p in processors if p.NAME not in excluded_names]
     else:
-        selected = list(processors)
+        selected = without_excluded(processors_running_by_default(processors), config.processors_excluded)
 
     return resolve_processor_dependencies(selected)
 
@@ -820,6 +834,22 @@ def _process_memory_chunk(
             _stamp_coordinates_to_row(leaf_row, dim_order, leaf_global_origin, leaf_arr.shape)
             leaf_rows.append(leaf_row)
 
+    # AFTER_LEAF pass: sees the finished leaf rows of this chunk
+    for proc in processors:
+        if getattr(proc, "CHUNK_KIND", None) != ChunkKind.AFTER_LEAF or not leaf_rows:
+            continue
+        if not is_record_matching_processor(mem_record, proc.INPUT):
+            continue
+        try:
+            _t = time.perf_counter()
+            row = proc.run_chunk(mem_record, leaf_rows)
+            timing[f"proc_{proc.NAME}"] = timing.get(f"proc_{proc.NAME}", 0.0) + (time.perf_counter() - _t)
+        except Exception as exc:
+            logger.warning("worker: %s raised on memory chunk of %s: %s", proc.NAME, file_path, exc)
+            continue
+        if row:
+            chunk_rows[proc.NAME] = row
+
     return MemoryChunkResult(
         file_index=file_index, child_id=child_id,
         chunk_rows=chunk_rows, leaf_rows=leaf_rows,
@@ -1039,6 +1069,14 @@ def _rollup(
     # Always emit the row - image_meta alone keeps the image represented even if every processor failed.
     obs_rows.append(global_obs)
 
+    # Rows of their own: AFTER_LEAF processors turn what their chunks kept into rows beside the tiles.
+    for proc in processors:
+        if getattr(proc, "CHUNK_KIND", None) != ChunkKind.AFTER_LEAF:
+            continue
+        kept = [cr.chunk_rows[proc.NAME] for cr in chunk_results if proc.NAME in cr.chunk_rows]
+        if kept:
+            obs_rows.extend(proc.get_rows(kept, all_leaf_rows, _make_aggregate_row, active_dims))
+
     for r in range(1, n + 1):
         for g_dim_combo in itertools.combinations(active_dims, r):
             groups: Dict[tuple, List[dict]] = {}
@@ -1061,7 +1099,7 @@ def _join_file_metadata(
     child_id:  Optional[str],
 ) -> pl.DataFrame:
     """Merge file_meta into every obs row and return a Polars DataFrame."""
-    rows = [{**row, **file_meta} for row in obs_rows]
+    rows = [{**row, **file_meta, **({"type": row["type"]} if "type" in row else {})} for row in obs_rows]   # a row may be of a type of its own
     if child_id is not None:
         for row in rows:
             row["child_id"] = child_id

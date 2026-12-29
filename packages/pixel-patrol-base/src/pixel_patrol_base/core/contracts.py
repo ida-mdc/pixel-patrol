@@ -22,11 +22,14 @@ class ChunkKind(StrEnum):
                   TZ slices, etc.). Most metric processors are this kind.
     MEMORY      - operates on memory-safe chunks, ignoring user leaf config.
                   Thumbnail is this kind - it computes on the full spatial extent.
+    AFTER_LEAF  - runs on a memory chunk once its leaf blocks are done, sees their rows, and
+                  returns what it needs to add rows of its own (see get_rows).
     FULL_RECORD - receives the full record with no chunking applied.
                   Not yet handled by the pipeline; reserved for future use.
     """
     LEAF        = "leaf"
     MEMORY      = "memory"
+    AFTER_LEAF  = "after_leaf"
     FULL_RECORD = "full_record"
 
 

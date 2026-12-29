@@ -239,3 +239,14 @@ def test_hidden_directories_are_not_walked(tmp_path: Path):
     names = [meta["name"] for _, meta in _discover_files([tmp_path], "all")]
 
     assert names == ["visible.tif"]
+
+
+def test_a_root_of_series_is_walked_but_one_series_folder_is_one_dataset(tmp_path):
+    from pixel_patrol_base.core.file_system import _discover_files
+    series = lambda folder: any(folder.rglob("*.dcm"))                          # recursive, like the DICOM loader's own check
+    for name in ("a", "b"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "1.dcm").write_bytes(b"")
+    found = lambda base: [p.name for p, _ in _discover_files([base], "all", is_folder_dataset=series)]
+    assert sorted(found(tmp_path)) == ["a", "b"]                                # each series is a dataset of its own
+    assert found(tmp_path / "a") == ["a"]                                       # a series named directly is one dataset
