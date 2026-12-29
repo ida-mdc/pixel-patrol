@@ -1334,10 +1334,14 @@ def _coordinate_pipeline(
     )
 
     _chunk_info: list = [None]  # mutable slot: Optional[str] for closure mutation
+    _dask_memory_limit = distributed.system.memory_limit()
 
     def _update_pbar_postfix() -> None:
         vm = psutil.virtual_memory()
-        postfix: Dict[str, str] = {"RAM": f"{vm.used / 1024**3:.1f}/{vm.total / 1024**3:.1f} GB"}
+        if vm.total == _dask_memory_limit:  # easy retrieval of used RAM possible
+            postfix = {"RAM": f"{vm.used / 1024**3:.1f}/{vm.total / 1024**3:.1f} GB"}
+        else:  # only total RAM can be determined easily
+            postfix = {"RAM limit": f"{_dask_memory_limit / 1024**3:.1f} GB"}
         if _chunk_info[0]:
             postfix["chunks"] = _chunk_info[0]
         pbar.set_postfix(postfix, refresh=False)
