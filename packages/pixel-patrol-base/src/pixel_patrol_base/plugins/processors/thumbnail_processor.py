@@ -11,6 +11,7 @@ from pixel_patrol_base.config import SPRITE_SIZE
 from pixel_patrol_base.core.contracts import ChunkKind
 from pixel_patrol_base.core.record import Record
 from pixel_patrol_base.core.specs import RecordSpec
+from pixel_patrol_base.plugins.processors.raster_processor import resolve_nodata
 
 warnings.filterwarnings("ignore", message="invalid value encountered in cast", category=RuntimeWarning)
 
@@ -73,8 +74,10 @@ def _assemble(rows: List[Dict]) -> Dict[str, Any]:
     flat_vals = [r["__thumbnail_patch__"].ravel() for r in selected if r["__thumbnail_patch__"].size > 0]
     if flat_vals:
         all_vals = np.concatenate(flat_vals)
-        mn = float(np.nanmin(all_vals))
-        mx = float(np.nanmax(all_vals))
+        with warnings.catch_warnings():
+            warnings.filterwarnings("ignore", "All-NaN slice encountered", RuntimeWarning)
+            mn = float(np.nanmin(all_vals))
+            mx = float(np.nanmax(all_vals))
     else:
         mn, mx = 0.0, 0.0
 
@@ -99,12 +102,15 @@ def _assemble(rows: List[Dict]) -> Dict[str, Any]:
             continue
 
         if norm_max <= norm_min:
-            patch = np.full(raw.shape, np.uint8(0 if norm_max <= 0 else 255), dtype=np.uint8)
+            patch = np.where(
+                np.isfinite(raw), np.uint8(0 if norm_max <= 0 else 255), np.uint8(0),
+            ).astype(np.uint8)
         else:
-            patch = np.clip(
+            scaled = np.clip(
                 (raw.astype(np.float64) - norm_min) / (norm_max - norm_min) * 255.0,
                 0, 255,
-            ).astype(np.uint8)
+            )
+            patch = np.where(np.isfinite(scaled), scaled, 0.0).astype(np.uint8)
 
         h, w = patch.shape[:2]
         r_idx = np.round(np.linspace(0, h - 1, ah)).astype(np.int64)
@@ -186,8 +192,13 @@ class ThumbnailProcessor:
             c_idx = np.round(np.linspace(0, w - 1, new_w)).astype(np.int64)
             chunk = np.take(np.take(chunk, r_idx, axis=y_ax), c_idx, axis=x_ax)
 
-        arr = da.from_array(chunk.astype(np.float32), chunks=chunk.shape)
-        if np.issubdtype(chunk.dtype, np.floating):
+        nodata = resolve_nodata(record.meta, chunk.dtype)
+        if nodata is not None:
+            chunk_f = np.where(chunk == nodata, np.nan, chunk).astype(np.float32)
+        else:
+            chunk_f = chunk.astype(np.float32)
+        arr = da.from_array(chunk_f, chunks=chunk_f.shape)
+        if np.issubdtype(chunk.dtype, np.floating) and nodata is None:
             arr = da.where(da.isnull(arr), 0.0, arr)
 
         origin     = tuple(record.meta.get(f"dim_{d.lower()}", 0) for d in dim_order_out)
