@@ -70,7 +70,7 @@ def _scan_series(folder: Path) -> Dict[str, List[Path]]:
     return {uid: [f for _, f in sorted(entries)] for uid, entries in per_uid.items()}
 
 
-def _output_dtype(ds: pydicom.Dataset) -> np.dtype:
+def _loaded_dtype(ds: pydicom.Dataset) -> np.dtype:
     slope = float(getattr(ds, "RescaleSlope", 1) or 1)
     intercept = float(getattr(ds, "RescaleIntercept", 0) or 0)
     if slope != 1.0 or intercept != 0.0:
@@ -145,7 +145,7 @@ _DICOM_TAGS = [
 def _series_meta(ds: pydicom.Dataset, dim_order: str, channel_names: List[str] | None = None) -> Dict[str, Any]:
     meta: Dict[str, Any] = {
         "dim_order": dim_order,
-        "dtype": str(_output_dtype(ds)),
+        "dtype": str(_loaded_dtype(ds)),
     }
     if channel_names:
         meta["channel_names"] = channel_names
@@ -201,7 +201,7 @@ def _build_series_record(files: List[Path], ref_ds: pydicom.Dataset) -> Record:
     n_total = n * n_frames_per_file
     n_samples = _samples_per_pixel(ref_ds)
     shape, dim_order = _shape_and_dim_order(n_total, rows, cols, n_samples)
-    dtype = _output_dtype(ref_ds)
+    dtype = _loaded_dtype(ref_ds)
     meta = _series_meta(ref_ds, dim_order, _channel_names(ref_ds, n_samples))
     data = da.from_delayed(
         dask.delayed(_load_series_array)([str(f) for f in files]),
@@ -241,7 +241,7 @@ class DicomLoader:
         rows, cols = int(ds.Rows), int(ds.Columns)
         n_frames = int(getattr(ds, "NumberOfFrames", 1) or 1)
         shape, dim_order = _shape_and_dim_order(n_frames, rows, cols, _samples_per_pixel(ds))
-        return FileInfo(shape=shape, dtype=_output_dtype(ds), dim_order=dim_order, n_images=1)
+        return FileInfo(shape=shape, dtype=_loaded_dtype(ds), dim_order=dim_order, n_images=1)
 
     def _folder_header(self, folder: Path) -> FileInfo:
         series = _scan_series(folder)
@@ -255,7 +255,7 @@ class DicomLoader:
         n_frames_per_file = int(getattr(ds, "NumberOfFrames", 1) or 1)
         n_total = n * n_frames_per_file
         shape, dim_order = _shape_and_dim_order(n_total, rows, cols, _samples_per_pixel(ds))
-        return FileInfo(shape=shape, dtype=_output_dtype(ds), dim_order=dim_order, n_images=n_images)
+        return FileInfo(shape=shape, dtype=_loaded_dtype(ds), dim_order=dim_order, n_images=n_images)
 
     def load(self, file_path: Path) -> Record:
         if file_path.is_dir():
@@ -284,7 +284,7 @@ class DicomLoader:
         rows, cols = int(ds.Rows), int(ds.Columns)
         n_samples = _samples_per_pixel(ds)
         shape, dim_order = _shape_and_dim_order(n_frames, rows, cols, n_samples)
-        dtype = _output_dtype(ds)
+        dtype = _loaded_dtype(ds)
         meta = _series_meta(ds, dim_order, _channel_names(ds, n_samples))
         data = da.from_delayed(
             dask.delayed(_load_single_dicom)(str(file_path)),

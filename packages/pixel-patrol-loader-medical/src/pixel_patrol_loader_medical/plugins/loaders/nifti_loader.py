@@ -11,6 +11,7 @@ import dask
 import dask.array as da
 import nibabel as nib
 import numpy as np
+from nibabel.volumeutils import apply_read_scaling
 from numpy.lib.recfunctions import structured_to_unstructured
 
 from pixel_patrol_base.core.contracts import FileInfo, SkipFile
@@ -64,10 +65,44 @@ def _load_bids_sidecar(nifti_path: Path) -> Dict[str, Any]:
     }
 
 
-def _extract_meta(img: Any, dim_order: str) -> Dict[str, Any]:
+def _loaded_dtype(img: Any, raw_dtype: np.dtype) -> np.dtype:
+    """Return the dtype produced by ``np.asarray(img.dataobj)`` without loading voxel data."""
+    dataobj = img.dataobj
+    slope = getattr(dataobj, "slope", None)
+    inter = getattr(dataobj, "inter", None)
+    slope = 1.0 if slope is None else slope
+    inter = 0.0 if inter is None else inter
+    if slope == 1.0 and inter == 0.0:
+        return raw_dtype
+    return apply_read_scaling(
+        np.empty(0, dtype=raw_dtype),
+        np.asanyarray(slope),
+        np.asanyarray(inter),
+    ).dtype
+
+
+def _header_info(img: Any) -> FileInfo:
+    shape = img.shape
+    raw_dtype = np.dtype(img.get_data_dtype())
+    if np.issubdtype(raw_dtype, np.complexfloating):
+        raise SkipFile(f"complex dtype ({raw_dtype}): NIfTI-MRS spectroscopy data is not supported")
+    channel_dtype = _channel_field_dtype(raw_dtype)
+    if raw_dtype.names is not None and channel_dtype is None:
+        raise SkipFile(f"unsupported structured dtype ({raw_dtype}): mixed-width fields")
+    if channel_dtype is not None:
+        dim_order = _nifti_dim_order(len(shape)) + "C"
+        shape = (*shape, len(raw_dtype.names))
+        dtype = channel_dtype
+    else:
+        dim_order = _nifti_dim_order(len(shape))
+        dtype = _loaded_dtype(img, raw_dtype)
+    return FileInfo(shape=shape, dtype=dtype, dim_order=dim_order, n_images=1)
+
+
+def _extract_meta(img: Any, dim_order: str, dtype: np.dtype) -> Dict[str, Any]:
     meta: Dict[str, Any] = {
         "dim_order": dim_order,
-        "dtype": str(np.dtype(img.get_data_dtype())),
+        "dtype": str(dtype),
     }
     try:
         zooms = img.header.get_zooms()
@@ -129,32 +164,17 @@ class NiftiLoader:
         return False
 
     def read_header(self, file_path: Path) -> FileInfo:
-        img = nib.load(str(file_path))
-        shape = img.shape
-        dtype = np.dtype(img.get_data_dtype())
-        if np.issubdtype(dtype, np.complexfloating):
-            raise SkipFile(f"complex dtype ({dtype}): NIfTI-MRS spectroscopy data is not supported")
-        channel_dtype = _channel_field_dtype(dtype)
-        if dtype.names is not None and channel_dtype is None:
-            raise SkipFile(f"unsupported structured dtype ({dtype}): mixed-width fields")
-        if channel_dtype is not None:
-            dim_order = _nifti_dim_order(len(shape)) + "C"
-            shape = (*shape, len(dtype.names))
-            dtype = channel_dtype
-        else:
-            dim_order = _nifti_dim_order(len(shape))
-        return FileInfo(shape=shape, dtype=dtype, dim_order=dim_order, n_images=1)
+        return _header_info(nib.load(str(file_path)))
 
     def load(self, file_path: Path) -> Record:
-        info = self.read_header(file_path)  # raises SkipFile for complex/unsupported dtype
         img = nib.load(str(file_path))
+        info = _header_info(img)  # raises SkipFile for complex/unsupported dtype
         shape, dtype, dim_order = info.shape, info.dtype, info.dim_order
         # sidecar merged first so header values take precedence on any key conflict
-        meta = {**_load_bids_sidecar(file_path), **_extract_meta(img, dim_order)}
+        meta = {**_load_bids_sidecar(file_path), **_extract_meta(img, dim_order, dtype)}
         raw_names = np.dtype(img.get_data_dtype()).names
         if raw_names is not None:
             meta["channel_names"] = list(raw_names)  # e.g. ['R', 'G', 'B']; only tagged rgb:C if they match
-            meta["dtype"] = str(dtype)  # per-channel dtype, not the original structured dtype
         data = da.from_delayed(
             dask.delayed(_load_nifti_array)(str(file_path)),
             shape=shape,
