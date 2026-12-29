@@ -377,6 +377,39 @@ def test_failed_chunked_file_is_listed_once(tmp_path, monkeypatch):
 
     assert stats["task_types"].get("MemoryChunkTask", 0) > 1, stats["task_types"]
     assert stats["n_images_failed"] == 1
+    assert stats["has_memory_failure"] is False
     assert len(stats["failed_files"]) == 1, stats["failed_files"]
     assert "corrupt strip" in stats["failed_files"][0]["error"]
+
+
+class _OomLoadLoader(MockLoader):
+    """read_header succeeds; loading raises MemoryError."""
+
+    def load(self, file_path):
+        raise MemoryError("out of memory")
+
+
+def test_memory_error_sets_has_memory_failure(tmp_path):
+    path = tmp_path / "huge.tif"
+    path.write_bytes(b"x")
+    loader = _OomLoadLoader({str(path): MockEntry(shape=(8, 8), dtype=np.uint8, dim_order="YX")})
+    config = ProcessingConfig(selected_file_extensions={"tif"}, mb_per_worker=1024, max_workers=1)
+
+    _, stats = build_records_df([tmp_path], loader=loader, processors=[], config=config, base_dir=tmp_path)
+
+    assert stats["n_images_failed"] == 1
+    assert stats["has_memory_failure"] is True
+    assert len(stats["failed_files"]) == 1
+    assert "out of memory" in stats["failed_files"][0]["error"]
+
+
+def test_memory_error_types():
+    from distributed.client import FutureCancelledError
+    from distributed.scheduler import KilledWorker
+    from pixel_patrol_base.core.processing import _MEMORY_ERRORS
+
+    assert isinstance(MemoryError(), _MEMORY_ERRORS)
+    assert isinstance(KilledWorker("t", "w", 3), _MEMORY_ERRORS)
+    assert isinstance(FutureCancelledError("t", "unknown"), _MEMORY_ERRORS)
+    assert not isinstance(OSError("corrupt file"), _MEMORY_ERRORS)
 
