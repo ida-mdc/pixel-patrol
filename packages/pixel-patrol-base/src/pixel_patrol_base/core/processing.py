@@ -31,7 +31,6 @@ from __future__ import annotations
 import itertools
 import math
 import logging
-import os
 import shutil
 import signal
 import threading
@@ -47,6 +46,8 @@ from typing import (
 )
 
 import dask
+import dask.system
+import distributed.system
 import numpy as np
 import polars as pl
 import psutil
@@ -1687,17 +1688,23 @@ def _get_or_create_client(config: ProcessingConfig) -> Generator[Tuple[Any, bool
         logger.debug("_get_or_create_client: reusing existing client %s", client.scheduler_info()["address"])
         yield client, True
     except ValueError:
-        n_workers_cpu = config.max_workers if config.max_workers is not None else os.cpu_count()
+        system_memory_limit = distributed.system.memory_limit()
+        cpu_count = dask.system.cpu_count()
+        n_workers_cpu = config.max_workers if config.max_workers is not None else cpu_count
         worker_mem_bytes = config.effective_mb_per_worker() * 1024 * 1024
-        usable_ram = psutil.virtual_memory().available * _AVAILABLE_RAM_PACKING_FRACTION
+        usable_ram = system_memory_limit * _AVAILABLE_RAM_PACKING_FRACTION
         n_workers_ram = max(1, int(usable_ram / worker_mem_bytes))
         n_workers = min(n_workers_cpu, n_workers_ram)
+        logger.debug(
+            "Detected local resources: %.1f GiB memory limit, %d CPUs",
+            system_memory_limit / 2**30, cpu_count,
+        )
         if n_workers < n_workers_cpu:
             logger.info(
                 "Using %d workers instead of %d: each gets %.1f GB (--mb-per-worker) and only "
-                "%.1f GB RAM is free. Lower --mb-per-worker for more workers.",
+                "%.1f GB RAM is the detected memory limit. Lower --mb-per-worker for more workers.",
                 n_workers, n_workers_cpu, config.effective_mb_per_worker() / 1024,
-                psutil.virtual_memory().available / 2**30,
+                system_memory_limit / 2**30,
             )
         logger.debug("_get_or_create_client: starting LocalCluster n_workers=%s", n_workers)
         # Ignore SIGINT before forking workers so they inherit SIG_IGN and don't
