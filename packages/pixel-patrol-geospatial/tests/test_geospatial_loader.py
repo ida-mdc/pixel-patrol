@@ -1,6 +1,7 @@
 import json
 import logging
 
+import dask.array as da
 import numpy as np
 import pytest
 import rasterio
@@ -102,7 +103,12 @@ def test_read_header_returns_file_info(sample_tiff):
 def test_load_pixel_data_shape(sample_tiff):
     loader = GeospatialLoader()
     record = loader.load(sample_tiff)
-    assert np.asarray(record.data).shape == (1, 2, 2)
+    assert isinstance(record.data, da.Array), "load() must return a lazy Dask array"
+    pixels = record.data.compute()
+    assert pixels.shape == (1, 2, 2)
+    np.testing.assert_array_equal(
+        pixels, np.array([[[1, 2], [0, 4]]], dtype=np.uint8)
+    )
     assert record.meta["nodata_value"] == 255
     assert isinstance(record, Record)
     assert record.kind == "intensity"
